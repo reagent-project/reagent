@@ -163,15 +163,16 @@
         ;; typed value won't be rendered.
         (set! (.-cljsDOMValue this) nv)
         (when-some [pending (.-cljsPendingValues this)]
-          (.pop pending))
+          (.pop pending)
+          ;; nil means nothing is pending, see input-component-did-update.
+          (when (zero? (.-length pending))
+            (set! (.-cljsPendingValues this) nil)))
         ;; Writing the value moved the cursor to the end. Keep its distance
         ;; from the end instead, like input-node-set-value, unless on-change
         ;; moved the cursor itself.
         (when (and (some? cursor)
                    (== (count nv) (.-selectionStart node) (.-selectionEnd node)))
-          (let [pos (max 0 (- (count nv) (- (count v) cursor)))]
-            (set! (.-selectionStart node) pos)
-            (set! (.-selectionEnd node) pos)))))))
+          (set-cursor-from-end! node nv (- (count v) cursor)))))))
 
 (defn input-render-setup
   [^clj this ^js jsprops]
