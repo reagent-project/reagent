@@ -20,6 +20,11 @@
   `:on-change` rejected wasn't reverted, and the first render with state that
   lagged behind the typed text could lose keys.
   [#688](https://github.com/reagent-project/reagent/issues/688)
+- Fix the cursor and the last character of a controlled text input being cut
+  off in Chrome when `:on-change` changes the value (e.g. upper-cases it) of
+  a text that overflows the input: Reagent now scrolls to the end when the
+  cursor is at the end.
+  [#595](https://github.com/reagent-project/reagent/issues/595)
 - Tests are now running against React 19.3
   [#654](https://github.com/reagent-project/reagent/pull/654)
 - `class-names` and `merge-props` now flatten nested collections in class

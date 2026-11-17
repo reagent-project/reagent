@@ -33,6 +33,27 @@
       (recur (.-activeElement shadow-root))
       active-element)))
 
+(defn- set-cursor-from-end!
+  "Put the cursor offset characters from the end of value, the node's new
+  value. A negative position ends up at the end of the text: the setters
+  take an unsigned long and clamp it to the length."
+  [node value offset]
+  (let [pos (- (count value) offset)]
+    (set! (.-selectionStart node) pos)
+    (set! (.-selectionEnd node) pos)
+    ;; With the cursor at the end of a text that overflows the input, Chrome
+    ;; scrolls only until the caret position is inside, cutting off the caret
+    ;; and part of the last character (#595). Scroll to the end, as typing
+    ;; does natively. The setter clamps to the scroll range, which includes
+    ;; padding. In right-to-left text the end is on the left, where
+    ;; scrollLeft is negative.
+    (when (and (== (.-selectionStart node) (.. node -value -length))
+               (> (.-scrollWidth node) (.-clientWidth node)))
+      (set! (.-scrollLeft node)
+            (if (= "rtl" (.-direction (js/getComputedStyle node)))
+              (- (.-scrollWidth node))
+              (.-scrollWidth node))))))
+
 (defn input-node-set-value
   [node rendered-value dom-value ^clj component {:keys [on-write]}]
   (if (or (not (and (identical? node (get-true-active-element))
@@ -79,15 +100,12 @@
         (batch/do-after-render #(binding [*force-set-dom-value* true]
                                   (input-component-set-value component)))
         (let [existing-offset-from-end (- (count node-value)
-                                          (.-selectionStart node))
-              new-cursor-offset        (- (count rendered-value)
-                                          existing-offset-from-end)]
+                                          (.-selectionStart node))]
           (set! (.-cljsDOMValue component) rendered-value)
           (set! (.-value node) rendered-value)
           (when (fn? on-write)
             (on-write rendered-value))
-          (set! (.-selectionStart node) new-cursor-offset)
-          (set! (.-selectionEnd node) new-cursor-offset))))))
+          (set-cursor-from-end! node rendered-value existing-offset-from-end))))))
 
 (defn input-component-set-value [^clj this]
   (when (.-cljsInputLive this)
