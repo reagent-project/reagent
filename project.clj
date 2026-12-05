@@ -17,9 +17,12 @@
           :source-paths ["src"]
           :doc-paths []}
 
-  :profiles {:dev {:dependencies [[org.clojure/clojure "1.12.3"]
-                                  ;; 1.12.42 currently breaks browser-npm(-prod) tests
-                                  ;; likely due to Closure compiler update affecting npm-deps
+  :profiles {:dev {:dependencies [[org.clojure/clojure "1.12.8"]
+                                  ;; 1.12.x (checked up to 1.12.145) breaks browser-npm(-prod)
+                                  ;; tests: with :npm-deps true both the development and
+                                  ;; production react-dom CJS builds get included and
+                                  ;; recurse into each other ("Maximum call stack size exceeded"
+                                  ;; in flushSyncWork). deps.edn (bundle tests) uses 1.12.
                                   [org.clojure/clojurescript "1.11.132"]
                                   [figwheel "0.5.20"]
                                   [figwheel-sidecar "0.5.20"]
