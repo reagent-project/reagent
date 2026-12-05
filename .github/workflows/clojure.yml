@@ -66,7 +66,7 @@ jobs:
         with:
           # 2.13.x tags on the GitHub mirror have a stale bin/lein (2.12.1-SNAPSHOT)
           lein: 2.12.0
-          cli: latest
+          cli: 1.12.8.1686
 
       # Note, react 18 doesn't get cached? Or might even mess up node cache
       - name: Setup React version
@@ -163,7 +163,7 @@ jobs:
         with:
           # 2.13.x tags on the GitHub mirror have a stale bin/lein (2.12.1-SNAPSHOT)
           lein: 2.12.0
-          cli: latest
+          cli: 1.12.8.1686
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -206,7 +206,7 @@ jobs:
         with:
           # 2.13.x tags on the GitHub mirror have a stale bin/lein (2.12.1-SNAPSHOT)
           lein: 2.12.0
-          cli: latest
+          cli: 1.12.8.1686
 
       # setup-java cache only looks at pom.xml for the key
       - name: Cache m2
