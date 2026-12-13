@@ -65,6 +65,43 @@ accepted value. Don't write the value from the last render (e.g. a value
 captured when the component rendered), or state that is updated later: with
 keys typed since, it is older than the input, and writing it loses them.
 
+## Transforming a change
+
+If `:on-change` changes the typed text (e.g. upper-cases or filters it) and
+updates the state synchronously, putting the transformed value into the state
+is enough: Reagent writes it when the input renders. Call
+`r/transform-change!` with the event and the transformed value when:
+
+- the state is updated later (e.g. re-frame `dispatch`). Otherwise the later
+  render of the transformed value looks like a new value from the application,
+  and writing it loses the keys typed meanwhile.
+- the transformed value equals the current state (e.g. a dropped character).
+  Nothing is rendered then, and the typed text would stay.
+
+`r/transform-change!` writes the value into the input during `:on-change`,
+keeps the cursor at the same distance from the end of the text, and treats
+later renders of it as the state catching up:
+
+```clojure
+[:input {:value @(rf/subscribe [:code])
+         :on-change (fn [e]
+                      (let [v (str/upper-case (.. e -target -value))]
+                        (r/transform-change! e v)
+                        (rf/dispatch [:set-code v])))}]
+```
+
+As with rejecting, transform in `:on-change`, not in the re-frame event
+handler: Reagent only knows about values `:on-change` reported.
+
+When `:on-change` rejects, transforms or writes a value, Reagent keeps the
+cursor where the key was typed (its distance from the end of the text),
+unless `:on-change` moves it somewhere other than the end of the text.
+Reagent can't tell a cursor that `:on-change` put at the end apart from the
+browser moving it there when the value is written. To put the cursor at the
+end, move it after the event, e.g. with `r/after-render`.
+
+## Development-build warning
+
 In development builds, Reagent logs a warning once per input if, a second
 after the input loses focus, it still shows text that its `:value` doesn't
 have. That usually means `:on-change` rejects or transforms a change by
@@ -72,25 +109,19 @@ keeping the state unchanged. The warning never changes the input. State that
 is updated very slowly, or a value kept on purpose (e.g. `"1."` while the
 state holds the number `1`), can trigger it too.
 
-Reagent keeps the cursor where the key was typed (its distance from the end
-of the text), unless `:on-change` moves it somewhere other than the end of the
-text. Reagent can't tell a cursor that `:on-change` put at the end apart from
-the browser moving it there when the value is written. To put the cursor at
-the end, move it after the event, e.g. with `r/after-render`.
-
 ## Known issues
 
 - If `:on-change` transforms the value (e.g. upper-cases it) and updates the
-  state asynchronously, fast typing can lose keys: Reagent can't tell the
-  transformed value apart from a new value set by the application. Update the
-  state synchronously in this case, e.g. with re-frame `dispatch-sync`.
+  state asynchronously without `r/transform-change!`, fast typing can lose
+  keys: Reagent can't tell the transformed value apart from a new value set by
+  the application. Call `r/transform-change!`, see
+  [Transforming a change](#transforming-a-change).
 - If `:on-change` rejects a change by keeping the state unchanged, the typed
   text stays in the input, but not in the state. Call `r/reject-change!`, see
   [Rejecting a change](#rejecting-a-change).
 - If `:on-change` transforms the typed text back to the current state (e.g.
   drops a typed `0`), nothing is rendered and the typed text stays, as with a
-  rejected change. Call `r/reject-change!` when the transformed value equals
-  the current state, or write the transformed value into the input.
+  rejected change. Call `r/transform-change!`.
 - `email` and `number` inputs don't have the Selection API, so Reagent can't
   restore the cursor when it writes a different value to them. If
   `:on-change` changes the typed value of such an input, the cursor moves to

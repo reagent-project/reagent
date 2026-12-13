@@ -152,8 +152,9 @@
   ;; If on-change keeps the state unchanged (rejects the change), the typed
   ;; text stays: Reagent can't tell that apart from state that is updated
   ;; later (e.g. re-frame dispatch while the event queue is busy), and
-  ;; restoring the rendered value then would lose keys (#676). To reject a
-  ;; change, on-change calls reject-change! or sets the node's value itself.
+  ;; restoring the rendered value then would lose keys (#676). To reject or
+  ;; transform a change, on-change calls reject-change! or transform-change!,
+  ;; or sets the node's value itself.
   (let [node (.-target e)
         v (.-value node)
         previous (.-cljsDOMValue this)
@@ -176,13 +177,17 @@
         (let [nv (.-value node)]
           (when-not (identical? nv v)
             ;; on-change wrote the node: that's the text in the DOM now, and
-            ;; the typed value won't be rendered.
+            ;; what on-change reported instead of the typed value. A later
+            ;; render of it (e.g. transformed async state) is the state
+            ;; catching up, not a new value.
             (set! (.-cljsDOMValue this) nv)
             (when-some [pending (.-cljsPendingValues this)]
-              (.pop pending)
-              ;; nil means nothing is pending, see input-component-did-update.
-              (when (zero? (.-length pending))
-                (set! (.-cljsPendingValues this) nil)))
+              (if (= nv (.-cljsRenderedValue this))
+                ;; The state already has it (e.g. a rejected change with sync
+                ;; state). nil means nothing is pending, see
+                ;; input-component-did-update.
+                (set! (.-cljsPendingValues this) nil)
+                (aset pending (dec (.-length pending)) nv)))
             ;; Writing the value moved the cursor to the end. Keep its
             ;; distance from the end instead, like input-node-set-value,
             ;; unless on-change moved the cursor itself. A cursor that
@@ -192,17 +197,33 @@
                        (== (count nv) (.-selectionStart node) (.-selectionEnd node)))
               (set-cursor-from-end! node nv (- (count v) cursor)))))))))
 
-(defn reject-change!
-  "Put the value the input had before the change being handled back into the
-  input. input-handle-change then treats it as a value on-change wrote."
-  [e]
+(defn- change-node
+  "The input node of the change on-change is handling, if e is its event.
+  Otherwise warns, naming f."
+  [e f]
   (let [c *change*
         node (.-target e)]
     (if (and (some? c) (identical? node (.-node c)))
-      (set! (.-value node) (.-previous c))
-      (warn "reject-change! was called outside the :on-change of a controlled "
-            ":input or :textarea (one with :value and :on-change). The change "
-            "isn't rejected."))))
+      node
+      (do (warn f " was called outside the :on-change of a controlled :input "
+                "or :textarea (one with :value and :on-change). It does "
+                "nothing.")
+          nil))))
+
+(defn transform-change!
+  "Write v into the input as the result of the change being handled.
+  input-handle-change then treats it as a value on-change wrote, and as the
+  value on-change reported."
+  [e v]
+  (when-some [node (change-node e "transform-change!")]
+    (set! (.-value node) v)))
+
+(defn reject-change!
+  "Put the value the input had before the change being handled back into the
+  input, like transform-change! with that value."
+  [e]
+  (when-some [node (change-node e "reject-change!")]
+    (set! (.-value node) (.-previous *change*))))
 
 (def ^:dynamic *diverged-check-delay*
   "Milliseconds after an input loses focus before the development-build check

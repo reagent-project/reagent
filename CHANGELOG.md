@@ -26,6 +26,13 @@
   `:input` or `:textarea`, it puts the value the input had before the change
   back into it, keeping the cursor where the change was made. It works also
   when the state is updated later, e.g. with re-frame `dispatch`.
+- New `reagent.core/transform-change!`: called in `:on-change` of a controlled
+  `:input` or `:textarea` with a transformed value (e.g. upper-cased), it
+  writes that value into the input, keeping the cursor, and treats later
+  renders of it as the state catching up. Fixes lost keys when `:on-change`
+  transforms the value and updates the state later (e.g. with re-frame
+  `dispatch`), and shows a transformed value that equals the current state.
+  See [Controlled inputs](doc/ControlledInputs.md#transforming-a-change).
 - Fix controlled inputs in React StrictMode (development builds): after
   StrictMode's simulated unmount and remount, the first new value rendered
   wasn't written to the input, and the first render with state that lagged
