@@ -342,6 +342,11 @@
 (defprotocol IRunnable
   (run [this]))
 
+;; When a reaction's derefed atoms change, the old and new arrays are diffed
+;; with indexOf while (* old-count new-count) is at most this, and with JS
+;; Sets above it. TODO: set from the benchmark results.
+(def ^:private ^:const linear-diff-max 16384)
+
 (defn- handle-reaction-change [^clj this sender old new]
   (._handle-change this sender old new))
 
@@ -407,15 +412,37 @@
       (do (set! watching derefed)
           (dotimes [i (alength derefed)]
             (-add-watch (aget derefed i) this handle-reaction-change)))
-      (let [new (js/Set. derefed)
-            old (js/Set. watching)]
+      ;; Diff the old and new derefed atoms. Watches are added before old
+      ;; ones are removed, so a shared upstream reaction isn't disposed in
+      ;; between. An atom derefed several times may get -add-watch or
+      ;; -remove-watch more than once, which is harmless: watches are a map
+      ;; keyed by this reaction.
+      (let [old-arr watching
+            new-arr (if (nil? derefed) (array) derefed)
+            n-old (alength old-arr)
+            n-new (alength new-arr)]
         (set! watching derefed)
-        (.forEach new (fn [w]
-                        (when-not (.has old w)
-                          (-add-watch w this handle-reaction-change))))
-        (.forEach old (fn [w]
-                        (when-not (.has new w)
-                          (-remove-watch w this)))))))
+        (if (<= (* n-old n-new) linear-diff-max)
+          ;; Usually only a few atoms: linear search beats building Sets.
+          (do (dotimes [i n-new]
+                (let [w (aget new-arr i)]
+                  (when (== -1 (.indexOf old-arr w))
+                    (-add-watch w this handle-reaction-change))))
+              (dotimes [i n-old]
+                (let [w (aget old-arr i)]
+                  (when (== -1 (.indexOf new-arr w))
+                    (-remove-watch w this)))))
+          ;; Linear search would be O(n*m); Sets keep it linear.
+          (let [new (js/Set. new-arr)
+                old (js/Set. old-arr)]
+            (dotimes [i n-new]
+              (let [w (aget new-arr i)]
+                (when-not (.has old w)
+                  (-add-watch w this handle-reaction-change))))
+            (dotimes [i n-old]
+              (let [w (aget old-arr i)]
+                (when-not (.has new w)
+                  (-remove-watch w this)))))))))
 
   (_queued-run [this]
     (when (and dirty? (some? watching))

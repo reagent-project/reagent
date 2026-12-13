@@ -112,6 +112,27 @@
     (is (nil? (.-watching mid)) "mid disposed")
     (is (= runs (running)))))
 
+(deftest many-derefs-change
+  ;; Enough derefs that the old and new atoms are diffed with Sets, not indexOf
+  (let [runs (running)
+        atoms (vec (for [i (range 301)] (rv/atom i)))
+        shift (rv/atom 0)
+        res (rv/make-reaction
+             #(reduce + (for [i (range 300)] @(atoms (+ i @shift))))
+             :auto-run true)
+        watched (fn [] (keep-indexed (fn [i ^clj a] (when (seq (.-watches a)) i)) atoms))]
+    (is (= (reduce + (range 300)) @res))
+    (is (= (range 300) (watched)))
+    (swap! shift inc)
+    (r/flush)
+    (is (= (reduce + (range 1 301)) @res))
+    (is (= (range 1 301) (watched)) "atom 0 unwatched, atom 300 watched")
+    (is (every? (fn [^clj a] (= 1 (count (.-watches a)))) (subvec atoms 1)))
+    (dispose res)
+    (is (empty? (watched)))
+    (is (empty? (.-watches shift)))
+    (is (= runs (running)))))
+
 (deftest test-from-reflex
   (let [runs (running)]
     (let [!counter (rv/atom 0)
