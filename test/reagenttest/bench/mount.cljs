@@ -6,6 +6,9 @@
     render and every cursor creates a Reaction (watching nil on first run).
   - reactions: React-free. Creates n reactions that each deref k ratoms,
     runs them, then disposes them. Isolates Reaction dependency tracking.
+  - reactions-update: React-free. n reactions that each deref k ratoms, of
+    which `changing` depend on a switch ratom. Times toggling the switch, so
+    every reaction re-runs with a different set of derefed atoms.
 
   Each *-once fn returns a Promise of {:mount ms, :unmount ms}."
   (:require ["react-dom" :as react-dom]
@@ -101,3 +104,34 @@
     (dotimes [i (alength rs)]
       (r/dispose! (aget rs i)))
     (js/Promise.resolve {:mount (- t1 t0) :unmount (- (now) t1)})))
+
+;;; Reactions with changing dependencies
+
+(defn reactions-update-once
+  "Resolves to {:update ms}: the time for `toggles` changes of the switch."
+  [n k changing toggles]
+  (let [pool-size 1000
+        atoms (into-array (repeatedly pool-size #(r/atom 0)))
+        switch (r/atom 0)
+        rs (into-array
+            (for [i (range n)]
+              (let [rx (ratom/make-reaction
+                        (fn []
+                          (let [sw @switch]
+                            (loop [j 0 acc 0]
+                              (if (== j k)
+                                acc
+                                (let [idx (mod (+ (* i k) j
+                                                  (if (< j (- k changing)) 0 (* sw 500)))
+                                               pool-size)]
+                                  (recur (inc j) (+ acc @(aget atoms idx))))))))
+                        :auto-run true)]
+                (ratom/run rx)
+                rx)))
+        t0 (now)]
+    (dotimes [_ toggles]
+      (swap! switch inc))
+    (let [t (- (now) t0)]
+      (dotimes [i (alength rs)]
+        (r/dispose! (aget rs i)))
+      (js/Promise.resolve {:update t}))))

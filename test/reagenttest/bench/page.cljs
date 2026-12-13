@@ -65,6 +65,7 @@
 (def groups
   [[:table "Table mount/unmount (class + fn compiler)"]
    [:reactions "Reactions create/dispose (no React)"]
+   [:reactions-update "Reactions with changing deps (no React)"]
    [:as-element "as-element (class, fn, defc)"]])
 
 (defn- scenarios [{:keys [rows cols reactions deps elements]} selected]
@@ -82,6 +83,11 @@
      (when (selected :reactions)
        [{:name (str "reactions " reactions "x" deps)
          :f #(mount/reactions-once reactions deps)}])
+     (when (selected :reactions-update)
+       [{:name (str "reactions-update " reactions "x3, 3 change")
+         :f #(mount/reactions-update-once reactions 3 3 4)}
+        {:name (str "reactions-update " reactions "x10, 1 changes")
+         :f #(mount/reactions-update-once reactions 10 1 4)}])
      (when (selected :as-element)
        [{:name (str "as-element class " elements)
          :f #(as-element/class-once elements)}
