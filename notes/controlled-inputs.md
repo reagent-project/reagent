@@ -35,6 +35,24 @@ it or make rejecting easier.
 
 ## Possible solutions
 
+### Development-build warning (done in #690)
+
+Suggested by a council review of #690 (2026-12-14) as a release prerequisite:
+the break is silent (state "12", input "1x2"), and re-com's `input-text`
+`:validation-regex` rejects by not calling `reset!` on its internal ratom, so
+apps using it would show invalid characters without any sign why.
+
+When a controlled input loses focus, development builds (`dev?`, i.e.
+`*assert*`) schedule a check after `*diverged-check-delay*` (1000 ms) and the
+next render: if the input isn't focused again and its text differs from
+`(str rendered-value)`, log one warning per input pointing to
+`r/reject-change!`. It never writes the value, so it can't lose keys.
+Release builds don't wrap `:on-blur`.
+
+False positives: state updated more than a second after blur, and values
+kept on purpose that differ from the state's string (e.g. `"1."` for the
+number `1`). Only a log line, once per input.
+
 ### Restore the rendered value on blur
 
 When the input loses focus, write the rendered value if the DOM differs.

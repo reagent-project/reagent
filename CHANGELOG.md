@@ -19,6 +19,8 @@
   reject a change, call the new `r/reject-change!` with the event in
   `:on-change`, see
   [Controlled inputs](doc/ControlledInputs.md#rejecting-a-change).
+  Development builds warn once per input when it still shows text that its
+  `:value` doesn't have a second after it loses focus.
   [#676](https://github.com/reagent-project/reagent/issues/676)
 - New `reagent.core/reject-change!`: called in `:on-change` of a controlled
   `:input` or `:textarea`, it puts the value the input had before the change

@@ -2,7 +2,7 @@
   (:require [reagent.impl.component :as comp]
             [reagent.impl.batching :as batch]
             [reagent.impl.protocols :as p]
-            [reagent.debug :refer-macros [warn]]))
+            [reagent.debug :refer-macros [dev? warn]]))
 
 ;; <input type="??" >
 ;; The properites 'selectionStart' and 'selectionEnd' only exist on some inputs
@@ -204,6 +204,40 @@
             ":input or :textarea (one with :value and :on-change). The change "
             "isn't rejected."))))
 
+(def ^:dynamic *diverged-check-delay*
+  "Milliseconds after an input loses focus before the development-build check
+  for text that its :value never caught up with."
+  1000)
+
+(defn- check-diverged
+  "Development builds: warn once per input if, some time after it lost focus,
+  it still shows text that its :value doesn't have. That's usually an
+  on-change that rejects or transforms a change by keeping the state
+  unchanged, which Reagent no longer reverts (#676). Only warns, never writes
+  the value: a slow state update would look the same."
+  [^clj this]
+  (js/setTimeout
+   (fn []
+     (batch/do-after-render
+      (fn []
+        (let [node (.-inputEl this)]
+          (when (and (.-cljsInputLive this)
+                     (some? node)
+                     (not (.-cljsDivergedWarned this))
+                     (not (identical? node (get-true-active-element)))
+                     (not= (.-value node) (str (.-cljsRenderedValue this))))
+            (set! (.-cljsDivergedWarned this) true)
+            (warn "A controlled " (.toLowerCase (.-tagName node))
+                  (when-some [id (not-empty (or (not-empty (.-id node)) (.-name node)))]
+                    (str " (" id ")"))
+                  " shows " (pr-str (.-value node)) " but its :value is "
+                  (pr-str (.-cljsRenderedValue this)) ". Reagent doesn't put "
+                  "the :value back when :on-change keeps the state unchanged. "
+                  "To reject a change, call reagent.core/reject-change! in "
+                  ":on-change. (Development builds only; it can also be state "
+                  "that is updated slowly.)"))))))
+   *diverged-check-delay*))
+
 (defn input-render-setup
   [^clj this ^js jsprops]
   ;; Don't rely on React for updating "controlled inputs", since it
@@ -242,6 +276,13 @@
       (js-delete jsprops "value")
       (set! (.-defaultValue jsprops) value)
       (set! (.-onChange jsprops) #(input-handle-change this on-change %))
+      (when (dev?)
+        (let [on-blur (.-onBlur jsprops)]
+          (set! (.-onBlur jsprops)
+                (fn [e]
+                  (check-diverged this)
+                  (when (fn? on-blur)
+                    (on-blur e))))))
       (set! (.-ref jsprops) (.-reagentRefFn this)))))
 
 (defn input-mount [^clj this]

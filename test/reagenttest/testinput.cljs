@@ -20,6 +20,7 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [reagent.debug :as d]
+            [reagent.impl.input :as input]
             [reagenttest.utils :as u]))
 
 ;;; Helpers
@@ -266,6 +267,70 @@
             (is (= "123" @state (.-value node)))
             (when (d/dev?)
               (is (= 1 (count (:warn w)))))))))))
+
+;;; Development-build warning for text that :value never caught up with
+
+(defn- blur-and-check!
+  "Blur node and run the diverged check scheduled by the blur right away.
+  Returns a promise of the warnings it logged."
+  [node]
+  (binding [input/*diverged-check-delay* 0]
+    (.blur node))
+  (p/do
+    (p/delay 0)
+    (d/track-warnings r/flush)))
+
+(u/deftest ^:dom diverged-warning-for-kept-state
+  ;; on-change keeps the state unchanged: the typed text stays, and
+  ;; development builds warn once after the input loses focus.
+  (when (d/dev?)
+    (let [state (r/atom "12")
+          c (fn []
+              [:input {:type "text"
+                       :value @state
+                       :on-change (fn [e]
+                                    (let [v (.. e -target -value)]
+                                      (when (re-matches #"\d*" v)
+                                        (reset! state v))))}])]
+      (u/async
+        (with-focused-input [c]
+          (fn [node]
+            (type-text! node "x")
+            (r/flush)
+            (p/let [w (blur-and-check! node)]
+              (is (= "12x" (.-value node)) "the warning doesn't write the value")
+              (is (= 1 (count (:warn w))))
+              (is (re-find #"reject-change!" (first (:warn w))))
+              (.focus node)
+              (p/let [w (blur-and-check! node)]
+                (is (nil? (:warn w)) "warns only once")))))))))
+
+(u/deftest ^:dom no-diverged-warning
+  ;; No warning when on-change rejects with r/reject-change!, or when async
+  ;; state has caught up by the time of the check.
+  (when (d/dev?)
+    (let [[state dispatch! process!] (async-state "")
+          c (fn []
+              [:input {:type "text"
+                       :value @state
+                       :on-change (fn [e]
+                                    (let [v (.. e -target -value)]
+                                      (if (re-find #"\d" v)
+                                        (r/reject-change! e)
+                                        (dispatch! v))))}])]
+      (u/async
+        (with-focused-input [c]
+          (fn [node]
+            (type-text! node "a")
+            (type-text! node "1")
+            (is (= "a" (.-value node)))
+            (binding [input/*diverged-check-delay* 0]
+              (.blur node))
+            ;; the state update arrives before the check
+            (process!)
+            (p/let [w (p/do (p/delay 0) (d/track-warnings r/flush))]
+              (is (= "a" @state (.-value node)))
+              (is (nil? (:warn w))))))))))
 
 (u/deftest ^:dom on-change-transforms-value-unicode
   ;; Cursor position is counted in UTF-16 code units by both the Selection

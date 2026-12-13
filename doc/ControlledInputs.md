@@ -65,6 +65,13 @@ accepted value. Don't write the value from the last render (e.g. a value
 captured when the component rendered), or state that is updated later: with
 keys typed since, it is older than the input, and writing it loses them.
 
+In development builds, Reagent logs a warning once per input if, a second
+after the input loses focus, it still shows text that its `:value` doesn't
+have. That usually means `:on-change` rejects or transforms a change by
+keeping the state unchanged. The warning never changes the input. State that
+is updated very slowly, or a value kept on purpose (e.g. `"1."` while the
+state holds the number `1`), can trigger it too.
+
 Reagent keeps the cursor where the key was typed (its distance from the end
 of the text), unless `:on-change` moves it somewhere other than the end of the
 text. Reagent can't tell a cursor that `:on-change` put at the end apart from
