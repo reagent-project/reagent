@@ -87,7 +87,9 @@
        [{:name (str "reactions-update " reactions "x3, 3 change")
          :f #(mount/reactions-update-once reactions 3 3 4)}
         {:name (str "reactions-update " reactions "x10, 1 changes")
-         :f #(mount/reactions-update-once reactions 10 1 4)}])
+         :f #(mount/reactions-update-once reactions 10 1 4)}
+        {:name (str "reactions-update " reactions "x10, reordered")
+         :f #(mount/reactions-update-once reactions 10 :reorder 4)}])
      (when (selected :as-element)
        [{:name (str "as-element class " elements)
          :f #(as-element/class-once elements)}

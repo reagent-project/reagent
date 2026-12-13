@@ -8,7 +8,8 @@
     runs them, then disposes them. Isolates Reaction dependency tracking.
   - reactions-update: React-free. n reactions that each deref k ratoms, of
     which `changing` depend on a switch ratom. Times toggling the switch, so
-    every reaction re-runs with a different set of derefed atoms.
+    every reaction re-runs with a different set of derefed atoms. With
+    :reorder, the same atoms are derefed in a different order instead.
 
   Each *-once fn returns a Promise of {:mount ms, :unmount ms}."
   (:require ["react-dom" :as react-dom]
@@ -108,7 +109,10 @@
 ;;; Reactions with changing dependencies
 
 (defn reactions-update-once
-  "Resolves to {:update ms}: the time for `toggles` changes of the switch."
+  "Resolves to {:update ms}: the time for `toggles` changes of the switch.
+  `changing` is the number of the k derefed atoms that depend on the switch,
+  or :reorder to deref the same k atoms in reverse order on odd switch
+  values (the derefs differ, the set of atoms doesn't)."
   [n k changing toggles]
   (let [pool-size 1000
         atoms (into-array (repeatedly pool-size #(r/atom 0)))
@@ -121,8 +125,10 @@
                             (loop [j 0 acc 0]
                               (if (== j k)
                                 acc
-                                (let [idx (mod (+ (* i k) j
-                                                  (if (< j (- k changing)) 0 (* sw 500)))
+                                (let [idx (mod (if (= :reorder changing)
+                                                 (+ (* i k) (if (odd? sw) (- k 1 j) j))
+                                                 (+ (* i k) j
+                                                    (if (< j (- k changing)) 0 (* sw 500))))
                                                pool-size)]
                                   (recur (inc j) (+ acc @(aget atoms idx))))))))
                         :auto-run true)]
