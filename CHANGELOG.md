@@ -4,6 +4,10 @@
 
 **[compare](https://github.com/reagent-project/reagent/compare/v2.0.1...master)**
 
+- Faster mounting and unmounting of components and reactions: a reaction's
+  first run and its disposal no longer build sets of the atoms it derefs.
+  About 20–30% faster in a benchmark mounting and unmounting a 1000x10 table
+  of components that deref cursors.
 - Fix controlled inputs losing keys when `:on-change` updates the state on a
   later tick, e.g. with re-frame `dispatch`: a render with state that lags
   behind newer typed text no longer overwrites it. This also fixes IME

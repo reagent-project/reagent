@@ -404,13 +404,17 @@
           (auto-run this)))))
 
   (_update-watching [this derefed]
-    (let [new (set derefed)
-          old (set watching)]
-      (set! watching derefed)
-      (doseq [w (s/difference new old)]
-        (-add-watch w this handle-reaction-change))
-      (doseq [w (s/difference old new)]
-        (-remove-watch w this))))
+    (if (nil? watching)
+      (do (set! watching derefed)
+          (dotimes [i (alength derefed)]
+            (-add-watch (aget derefed i) this handle-reaction-change)))
+      (let [new (set derefed)
+            old (set watching)]
+        (set! watching derefed)
+        (doseq [w (s/difference new old)]
+          (-add-watch w this handle-reaction-change))
+        (doseq [w (s/difference old new)]
+          (-remove-watch w this)))))
 
   (_queued-run [this]
     (when (and dirty? (some? watching))
@@ -481,8 +485,9 @@
       (set! state nil)
       (set! auto-run nil)
       (set! dirty? true)
-      (doseq [w (set wg)]
-        (-remove-watch w this))
+      (when (some? wg)
+        (dotimes [i (alength wg)]
+          (-remove-watch (aget wg i) this)))
       (when (some? (.-on-dispose this))
         (.on-dispose this s))
       (when-some [a (.-on-dispose-arr this)]
