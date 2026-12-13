@@ -8,6 +8,10 @@
   first run and its disposal no longer build sets of the atoms it derefs.
   About 20–30% faster in a benchmark mounting and unmounting a 1000x10 table
   of components that deref cursors.
+- Faster re-runs of reactions and components whose derefed atoms change
+  between runs (e.g. conditional derefs): the old and new atoms are compared
+  with JS `Set`s instead of persistent sets. 2–4x faster in the
+  `reactions-update` benchmark.
 - Fix controlled inputs losing keys when `:on-change` updates the state on a
   later tick, e.g. with re-frame `dispatch`: a render with state that lags
   behind newer typed text no longer overwrites it. This also fixes IME

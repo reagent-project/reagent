@@ -4,7 +4,6 @@
   (:require [reagent.impl.util :as util]
             [reagent.debug :refer-macros [warn dev?]]
             [reagent.impl.batching :as batch]
-            [clojure.set :as s]
             [goog.object :as obj]))
 
 (declare flush!)
@@ -408,13 +407,15 @@
       (do (set! watching derefed)
           (dotimes [i (alength derefed)]
             (-add-watch (aget derefed i) this handle-reaction-change)))
-      (let [new (set derefed)
-            old (set watching)]
+      (let [new (js/Set. derefed)
+            old (js/Set. watching)]
         (set! watching derefed)
-        (doseq [w (s/difference new old)]
-          (-add-watch w this handle-reaction-change))
-        (doseq [w (s/difference old new)]
-          (-remove-watch w this)))))
+        (.forEach new (fn [w]
+                        (when-not (.has old w)
+                          (-add-watch w this handle-reaction-change))))
+        (.forEach old (fn [w]
+                        (when-not (.has new w)
+                          (-remove-watch w this)))))))
 
   (_queued-run [this]
     (when (and dirty? (some? watching))
