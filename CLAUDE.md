@@ -88,9 +88,6 @@ tab in the foreground with DevTools closed, and start Chrome with
 `--js-flags=--expose-gc` to run GC between iterations.
 `reagenttest.bench.page.run(opts)` runs it from the console or a script.
 
-If the page fails to load React after changing the `:bench` build config, the
-release cache is stale: `rm -rf .shadow-cljs/builds/bench` and rebuild.
-
 ### All environments (CI-equivalent, slow)
 
 `./run-tests.sh` runs every `test-environments/*/test.sh` (lein/cljsbuild with npm
