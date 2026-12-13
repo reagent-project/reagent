@@ -242,6 +242,31 @@ the cursor is at the end and the text overflows:
   state, ignores prop values that echo what was typed, and rejects with a
   declarative `string-filter`. Listed as a design option only; not planned.
 
+## Prior art (checked 2026-12-14)
+
+- **Solid 2.0** is the closest match. Its DOM RFC
+  (`documentation/solid-2.0/07-dom.md`, "Form inputs") says inputs "are not
+  strictly controlled": no revert when the handler keeps the signal
+  unchanged; reject by writing `e.currentTarget.value = next` in the handler
+  ([solidjs/solid#4185](https://github.com/solidjs/solid/issues/4185)). A
+  re-run while an async write is held doesn't put the old value back
+  ([#4872](https://github.com/solidjs/solid/issues/4872)), like #686
+  ignoring lagging renders. Development builds warn with
+  `UNCOMMITTED_INPUT_OVERWRITTEN` when a binding writes an unchanged value
+  over typed text (the opposite trigger from Reagent's warning); production
+  has no check. It also recommends a draft signal for the typed text.
+- **React** (react-dom 19.3) reverts right after the event: it flushes the
+  synchronous updates, then `restoreStateOfTarget` writes the committed
+  `value`. **Svelte 5** (`bind_value`) reverts after a tick if `get()`
+  differs from the typed value. Both are safe only because they compare with
+  state that is current right after the event; Reagent only sees the last
+  rendered `:value`, and re-frame state is updated later.
+- **Vue 3** (`vModelText`) doesn't revert: `el.value` is written only when
+  the component re-renders with a model value that differs from the input.
+- **Fulcro** `StringBufferedInput` keeps the typed string in local React
+  state, ignores prop values that echo what was typed, and rejects with a
+  declarative `string-filter`. Listed as a design option only; not planned.
+
 ## Desired-behavior matrix
 
 For a possible rewrite of the workaround: write the tests for the wanted
