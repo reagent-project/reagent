@@ -53,6 +53,26 @@ False positives: state updated more than a second after blur, and values
 kept on purpose that differ from the state's string (e.g. `"1."` for the
 number `1`). Only a log line, once per input.
 
+### Forget pending values after blur (done in #690)
+
+Suggested by the council's Architect. Without a revert, values the state
+never takes (a change rejected by keeping the state, or by a re-frame event
+handler) stay in `cljsPendingValues` while the rendered value differs from
+the DOM. A later value from the app that equals one of them was then taken
+for a lagging render and not written (matrix row 12).
+
+`input-handle-blur` (all builds; the same `:on-blur` wrapper as the
+development-build warning) clears the list after the next render, unless the
+input has focus again by then. Waiting for the render keeps a render of the
+last typed value recognized when the state lags by one tick (type, then Tab
+right away). If the state lags longer, a render of an older value after that
+is written, and the following renders catch up: a brief flash of older text,
+no lost keys, as nobody types into the input. Test:
+`async-on-change-pending-cleared-on-blur` (fails without the clearing).
+
+Decided 2026-12-14: no escape hatch (option that brings back the old
+revert), not even a temporary global one.
+
 ### Restore the rendered value on blur
 
 When the input loses focus, write the rendered value if the DOM differs.
@@ -66,7 +86,7 @@ When the input loses focus, write the rendered value if the DOM differs.
 - Cost: another code path (`:on-blur` wrapping, like `:on-change` in
   `input-render-setup`). The text still differs from the state while typing.
 
-### Opt-in revert for synchronous state
+### Opt-in revert for synchronous state (rejected 2026-12-14)
 
 A prop such as `:reagent/revert-rejected true`, or a compiler option, that
 brings back the check after `:on-change` (restore the rendered value after a
@@ -226,7 +246,7 @@ Status is as of #690.
 | 9 | Async state, input re-rendered with the lagging value (parent re-render) | Ignored | Passes | C | `text-async-rerender`, `textarea-async-rerender`, `async-on-change-rerender-with-lagging-state` |
 | 10 | Async state lagging longer than a frame (busy re-frame queue) | No lost keys | Passes since #690 | B (conflicts with 13-15) | `text-async-slow`, `textarea-async-slow` |
 | 11 | Async transform (upper-case), fast typing | Transformed value shown, no lost keys | Very fast typing loses keys | B (conflicts with 7); C with `r/transform-change!` (proposed) | `upper-async`, `async-on-change-transform` |
-| 12 | App sets a value equal to a pending typed value (e.g. resets to an earlier text while the state lags) | Written | Not written, taken as a lagging render | B (conflicts with 8) | None |
+| 12 | App sets a value equal to a pending typed value (e.g. resets to an earlier text while the state lags) | Written | Not written while the input has focus (taken as a lagging render); written after blur, as pending values are forgotten | B (conflicts with 8) | `async-on-change-pending-cleared-on-blur` (after blur) |
 | 13 | Sync on-change rejects a change by keeping the state (doesn't call `r/reject-change!`) | Not supported: call `r/reject-change!` (row 16b). Typed text stays (or reverted on blur, if added) | Stays until the next new value | B (conflicts with 10) | `reject-sync`, `on-change-rejects-key` |
 | 14 | Sync on-change transforms back to the current state (drop a 0, truncate, filter) | Not supported without an explicit call: `r/transform-change!` (proposed), or `r/reject-change!` when the result equals the current state. Typed text stays otherwise | Stays, like 13 | B (conflicts with 10); C with `r/transform-change!` | `number-nozero-sync` |
 | 15 | Async on-change rejects a change (the later update drops it, on-change doesn't reject) | Not supported: reject in on-change with `r/reject-change!` (row 16b). Typed text stays (or reverted on blur, if added) | Stays | B (conflicts with 10) | `reject-async`, `async-on-change-rejects-key` |

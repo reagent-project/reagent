@@ -238,6 +238,23 @@
                   "that is updated slowly.)"))))))
    *diverged-check-delay*))
 
+(defn- input-handle-blur
+  "Forget the pending on-change values once the input has lost focus. Values
+  that the state never takes (e.g. a change on-change rejected by keeping the
+  state unchanged) would otherwise stay pending, and a later new value from
+  the app that equals one of them would be taken for a lagging render and not
+  written. Done after the next render, so that a render of the last typed
+  value is still recognized; a render of an older value after that is
+  written, and the later renders catch up. Skipped if the input has focus
+  again by then."
+  [^clj this]
+  (batch/do-after-render
+   (fn []
+     (when-not (identical? (.-inputEl this) (get-true-active-element))
+       (set! (.-cljsPendingValues this) nil))))
+  (when (dev?)
+    (check-diverged this)))
+
 (defn input-render-setup
   [^clj this ^js jsprops]
   ;; Don't rely on React for updating "controlled inputs", since it
@@ -276,13 +293,12 @@
       (js-delete jsprops "value")
       (set! (.-defaultValue jsprops) value)
       (set! (.-onChange jsprops) #(input-handle-change this on-change %))
-      (when (dev?)
-        (let [on-blur (.-onBlur jsprops)]
-          (set! (.-onBlur jsprops)
-                (fn [e]
-                  (check-diverged this)
-                  (when (fn? on-blur)
-                    (on-blur e))))))
+      (let [on-blur (.-onBlur jsprops)]
+        (set! (.-onBlur jsprops)
+              (fn [e]
+                (input-handle-blur this)
+                (when (fn? on-blur)
+                  (on-blur e)))))
       (set! (.-ref jsprops) (.-reagentRefFn this)))))
 
 (defn input-mount [^clj this]

@@ -27,7 +27,9 @@ after updating the value.
 the older values back to the input, also when something else re-renders the
 input meanwhile (e.g. its parent). Reagent only writes the value to the input
 when the input renders a new value that `:on-change` didn't report, e.g. when
-the application clears the input.
+the application clears the input. After the input loses focus (and the next
+render), Reagent forgets the values `:on-change` reported, so a render of an
+older value after that is written, and the following renders catch up.
 
 ## Rejecting a change
 

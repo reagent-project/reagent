@@ -619,6 +619,30 @@
             (type-text! node "2")
             (is (= "" (.-value node)) "value set by the app is restored")))))))
 
+(u/deftest ^:dom async-on-change-pending-cleared-on-blur
+  ;; Values the state never takes stay pending while the input has focus.
+  ;; After it loses focus they are forgotten, so a new value from the app that
+  ;; equals one of them is written instead of taken for a lagging render.
+  (let [[state dispatch! process!] (async-state "" #(not (re-find #"\d" %)))
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change #(dispatch! (.. % -target -value))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (type-text! node "1")
+          (type-text! node "2")
+          (process!)
+          (r/flush)
+          (is (= "" @state))
+          (is (= "12" (.-value node)))
+          (.blur node)
+          (r/flush)
+          (reset! state "1")
+          (r/flush)
+          (is (= "1" (.-value node)) "new value from the app is written"))))))
+
 (u/deftest ^:dom async-on-change-transform
   ;; Async state can still transform the value, once the state has caught up
   ;; with the typed text the transformed value should be shown.
