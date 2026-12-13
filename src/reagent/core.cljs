@@ -390,6 +390,34 @@
   [e]
   (input/reject-change! e))
 
+(defn transform-change!
+  "Show v in a controlled input instead of the change that its :on-change is
+  handling, e.g. the typed text upper-cased or filtered. Writes v into the
+  input during :on-change, with the cursor at the same distance from the end
+  of the text, and records it as the value :on-change reported. Call it from
+  :on-change of an :input or :textarea with :value and :on-change, with the
+  event, and put v into the state:
+
+  ```cljs
+  [:input {:value @(rf/subscribe [:code])
+           :on-change (fn [e]
+                        (let [v (str/upper-case (.. e -target -value))]
+                          (r/transform-change! e v)
+                          (rf/dispatch [:set-code v])))}]
+  ```
+
+  Needed when the state is updated later (e.g. re-frame dispatch): without
+  it, the later render of the transformed value looks like a new value from
+  the app and is written over keys typed meanwhile. Also needed when the
+  transformed value equals the current state (e.g. a dropped character), as
+  nothing is rendered then. With synchronous state, a transform through the
+  state alone works too.
+
+  Outside such an :on-change it does nothing (and warns in development
+  builds)."
+  [e v]
+  (input/transform-change! e v))
+
 (defn partial
   "Works just like clojure.core/partial, but the result can be compared with ="
   [f & args]

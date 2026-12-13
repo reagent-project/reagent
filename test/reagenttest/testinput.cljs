@@ -332,6 +332,68 @@
               (is (= "a" @state (.-value node)))
               (is (nil? (:warn w))))))))))
 
+;;; r/transform-change!
+
+(u/deftest ^:dom on-change-transform-change
+  ;; r/transform-change! writes the transformed value with the cursor at the
+  ;; same distance from the end.
+  (let [state (r/atom "")
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change (fn [e]
+                                  (let [v (string/upper-case (.. e -target -value))]
+                                    (r/transform-change! e v)
+                                    (reset! state v)))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (type-keys! node "ab" r/flush)
+          (is (= "AB" @state (.-value node)))
+          (set-cursor! node 1)
+          (type-text! node "x")
+          (is (= "AXB" (.-value node)) "written during on-change")
+          (is (= 2 (.-selectionStart node) (.-selectionEnd node)))
+          (r/flush)
+          (is (= "AXB" @state (.-value node))))))))
+
+(u/deftest ^:dom on-change-transform-change-to-current-state
+  ;; The transformed value equals the current state, so nothing is rendered:
+  ;; r/transform-change! shows it anyway.
+  (let [state (r/atom "12345")
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change (fn [e]
+                                  (let [v (string/replace (.. e -target -value) "0" "")]
+                                    (r/transform-change! e v)
+                                    (reset! state v)))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (set-cursor! node 2)
+          (type-text! node "0")
+          (r/flush)
+          (is (= "12345" @state (.-value node)))
+          (is (= 2 (.-selectionStart node) (.-selectionEnd node)))
+          (type-text! node "9")
+          (r/flush)
+          (is (= "129345" @state (.-value node))))))))
+
+(u/deftest ^:dom transform-change-outside-on-change
+  (let [state (r/atom "12")
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change #(reset! state (.. % -target -value))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (let [w (d/track-warnings #(r/transform-change! #js {:target node} "x"))]
+            (is (= "12" @state (.-value node)))
+            (when (d/dev?)
+              (is (= 1 (count (:warn w)))))))))))
+
 (u/deftest ^:dom on-change-transforms-value-unicode
   ;; Cursor position is counted in UTF-16 code units by both the Selection
   ;; API and `count`, characters outside the BMP (emoji) take two units.
@@ -642,6 +704,37 @@
           (reset! state "1")
           (r/flush)
           (is (= "1" (.-value node)) "new value from the app is written"))))))
+
+(u/deftest ^:dom async-on-change-transform-change
+  ;; Async state with r/transform-change!: renders of transformed values that
+  ;; lag behind the input aren't written over keys typed since (without it,
+  ;; "A" isn't a reported value and would be written).
+  (let [[state dispatch! process!] (async-state "")
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change (fn [e]
+                                  (let [v (string/upper-case (.. e -target -value))]
+                                    (r/transform-change! e v)
+                                    (dispatch! v)))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (let [writes (spy-writes! node)]
+            (type-text! node "a")
+            (process!)
+            (type-text! node "b")
+            ;; state = "A", lags behind "AB"
+            (r/flush)
+            (is (= "AB" (.-value node)) "lagging transformed render isn't written")
+            (type-text! node "c")
+            (process!)
+            (r/flush)
+            (is (= "ABC" @state (.-value node)))
+            (is (= ["A" "AB" "ABC"] @writes) "only transform-change! wrote the node")
+            (reset! state "")
+            (r/flush)
+            (is (= "" (.-value node)) "new value is written")))))))
 
 (u/deftest ^:dom async-on-change-transform
   ;; Async state can still transform the value, once the state has caught up

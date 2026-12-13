@@ -117,7 +117,7 @@ purpose, used by 2 of about 108 inputs.
 Not done: `:on-change` returning a marker (e.g. `false`) to reject the
 change. A return value is easy to return by accident (e.g. from `when`).
 
-### Transform the value in on-change: `r/transform-change!` (proposed)
+### Transform the value in on-change: `r/transform-change!` (done in #690)
 
 The counterpart of `reject-change!` for transformed values, with a rule for
 what the input shows while the user types.
@@ -133,12 +133,17 @@ and is written.
 `:on-change`, with the cursor handling that writes from `:on-change` already
 get (`set-cursor-from-end!`), and records `v` as reported.
 
-- `input-handle-change` currently pops the typed value from
-  `cljsPendingValues` when `:on-change` wrote the input. For a transform it
-  has to replace the last entry with the written value instead, so that the
-  later render of `v` is found in the pending list. That is right for
-  `reject-change!` too, which then becomes `transform-change!` with the
-  previous value.
+- `input-handle-change` used to pop the typed value from
+  `cljsPendingValues` when `:on-change` wrote the input. It now replaces the
+  last entry with the written value, so that the later render of `v` is found
+  in the pending list, or clears the list when the written value equals the
+  rendered value (e.g. a rejected change with sync state). `reject-change!`
+  and `transform-change!` share the check that the event is the change being
+  handled.
+- Tests: `on-change-transform-change`, `on-change-transform-change-to-current-state`,
+  `async-on-change-transform-change` (fails with the old pop) and
+  `transform-change-outside-on-change`; e2e `upper-transform-change-async`
+  (fast typing and caret mid-text).
 
 **What it fixes** (matrix rows):
 
@@ -164,10 +169,8 @@ working without the function (the render comes before the next key), so only
 async-state apps need it, and their transforms lose keys now anyway. The rule
 only adds a requirement for async transforms.
 
-**Work:** the pending-list change, the function with a docstring, a
-CHANGELOG entry, a section in `doc/ControlledInputs.md`, unit tests, and an
-`upper-async` e2e variant that uses it; the `upper-async` known issue would
-become a passing spec.
+The `upper-async` scenario (transform through async state without the
+function) stays a known issue, now pointing to `upper-transform-change-async`.
 
 ### Cursor when on-change moves it to the end
 
@@ -270,10 +273,10 @@ Status is as of #690.
 | 8 | Async state (a later tick), fast typing, renders between keys and updates | No lost keys, no writes | Passes | C | `text-async`, `async-on-change-*` |
 | 9 | Async state, input re-rendered with the lagging value (parent re-render) | Ignored | Passes | C | `text-async-rerender`, `textarea-async-rerender`, `async-on-change-rerender-with-lagging-state` |
 | 10 | Async state lagging longer than a frame (busy re-frame queue) | No lost keys | Passes since #690 | B (conflicts with 13-15) | `text-async-slow`, `textarea-async-slow` |
-| 11 | Async transform (upper-case), fast typing | Transformed value shown, no lost keys | Very fast typing loses keys | B (conflicts with 7); C with `r/transform-change!` (proposed) | `upper-async`, `async-on-change-transform` |
+| 11 | Async transform (upper-case), fast typing | Transformed value shown, no lost keys | Very fast typing loses keys | B (conflicts with 7); C with `r/transform-change!` | `upper-async`, `async-on-change-transform`; with the function: `upper-transform-change-async`, `async-on-change-transform-change` |
 | 12 | App sets a value equal to a pending typed value (e.g. resets to an earlier text while the state lags) | Written | Not written while the input has focus (taken as a lagging render); written after blur, as pending values are forgotten | B (conflicts with 8) | `async-on-change-pending-cleared-on-blur` (after blur) |
 | 13 | Sync on-change rejects a change by keeping the state (doesn't call `r/reject-change!`) | Not supported: call `r/reject-change!` (row 16b). Typed text stays (or reverted on blur, if added) | Stays until the next new value | B (conflicts with 10) | `reject-sync`, `on-change-rejects-key` |
-| 14 | Sync on-change transforms back to the current state (drop a 0, truncate, filter) | Not supported without an explicit call: `r/transform-change!` (proposed), or `r/reject-change!` when the result equals the current state. Typed text stays otherwise | Stays, like 13 | B (conflicts with 10); C with `r/transform-change!` | `number-nozero-sync` |
+| 14 | Sync on-change transforms back to the current state (drop a 0, truncate, filter) | Not supported without an explicit call: `r/transform-change!`. Typed text stays otherwise | Stays, like 13 | B (conflicts with 10); C with `r/transform-change!` | `number-nozero-sync`; with the function: `on-change-transform-change-to-current-state` |
 | 15 | Async on-change rejects a change (the later update drops it, on-change doesn't reject) | Not supported: reject in on-change with `r/reject-change!` (row 16b). Typed text stays (or reverted on blur, if added) | Stays | B (conflicts with 10) | `reject-async`, `async-on-change-rejects-key` |
 | 16 | on-change writes the last accepted value into the input | Rejected text removed, caret where the key was typed | Passes | C | `reject-restore-sync`, `on-change-restores-value*`, `async-on-change-restores-value` |
 | 16b | on-change calls `r/reject-change!` (sync and async state) | Value before the change restored, caret where the key was typed | Passes | C | `reject-change-sync`, `reject-change-async`, `on-change-reject-change`, `async-on-change-reject-change`, `reject-change-outside-on-change` |
@@ -291,8 +294,8 @@ another value. That is intended: Reagent can't tell whether on-change
 updates the state synchronously, later or not at all, and clearing the text
 would need a revert decided after on-change returns, which is what lost keys
 (2.0.x reverted after the next render). Rejecting or transforming has to be
-explicit in on-change (`reject-change-sync`, `reject-change-async`, the
-proposed `r/transform-change!`); the only safe automatic clean-up would be
+explicit in on-change (`reject-change-sync`, `reject-change-async`,
+`r/transform-change!`); the only safe automatic clean-up would be
 the restore on blur, or the opt-in revert for apps that say their state is
 sync.
 
@@ -302,13 +305,12 @@ sync.
   value either because on-change rejected it or because the state hasn't
   caught up yet. Reverting fixes 13-15 and loses keys in 10, however long it
   waits. #690 picks 10 and makes rejecting explicit: `r/reject-change!` for
-  13 and 15, `r/transform-change!` (proposed) or `r/reject-change!` for 14.
+  13 and 15, `r/transform-change!` for 14.
   See "Possible solutions" for the opt-in revert and reverting on blur.
 - **11 vs 7:** a lagging transformed value ("A" for typed "a") isn't one of
   the reported values, so it looks like a new value from the app. Writing it
   loses keys typed since; not writing it would break 7. Would need on-change
-  to report the transformed value (`r/transform-change!`, proposed above), or
-  sync state.
+  to report the transformed value (`r/transform-change!`), or sync state.
 - **12 vs 8:** a value from the app that equals a pending typed value looks
   like a lagging render. Writing it would break 8. Rare in practice.
 

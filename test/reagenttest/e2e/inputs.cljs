@@ -46,7 +46,7 @@
 
 (defn controlled-input
   [{:keys [id tag type transform async? delay rerender? style accept? restore?
-           reject-change? note known-issue]
+           reject-change? transform-change? note known-issue]
     :or {tag :input transform identity accept? (constantly true)}}]
   (when rerender? @tick)
   (let [v (get @state id "")
@@ -65,6 +65,12 @@
                           (cond
                             (and reject-change? (not (accept? x)))
                             (r/reject-change! e)
+                            transform-change?
+                            (let [t (transform x)]
+                              (r/transform-change! e t)
+                              (if async?
+                                (later #(update! t) delay)
+                                (update! t)))
                             async? (later #(update! x) delay)
                             (and restore? (not (accept? x)))
                             ;; Reject by putting the current value back into
@@ -164,7 +170,13 @@
                "the cursor stays after the new text.")
     :known-issue (str "very fast typing loses keys: Reagent can't tell a "
                       "lagging upper-cased value from a new value set by the "
-                      "app.")}
+                      "app. Call r/transform-change! in on-change, as "
+                      "upper-transform-change-async does.")}
+   {:id "upper-transform-change-async" :async? true :transform str/upper-case
+    :transform-change? true
+    :note (str "on-change upper-cases the value with r/transform-change! and "
+               "updates the state on a later tick. Type fast: no keys are "
+               "lost. " mid-text "the cursor stays after the new text.")}
    {:id "js-text-sync" :tag (js-text-field "input")
     :note (str "The <input> is rendered by a JS component (like a component "
                "library), so Reagent's workaround isn't applied. " mid-text

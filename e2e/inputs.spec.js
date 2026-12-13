@@ -311,6 +311,30 @@ test('async upper-case, caret mid-text', async ({ page }) => {
   expect(await input.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([5, 5]);
 });
 
+// Async upper-case with r/transform-change!: the transformed value is written
+// during on-change and counts as reported, so its lagging renders aren't
+// written over keys typed since (compare the upper-async known issue below).
+test.describe('r/transform-change!, upper-transform-change-async', () => {
+  const id = 'upper-transform-change-async';
+
+  test('fast typing', async ({ page }) => {
+    const text = 'The quick brown fox jumps over the lazy d';
+    await page.getByTestId(id).click();
+    await page.keyboard.type(text, { delay: 10 });
+    await expectValue(page, id, text.toUpperCase());
+  });
+
+  test('caret mid-text', async ({ page }) => {
+    const input = page.getByTestId(id);
+    await input.click();
+    await page.keyboard.type('abcdef', { delay: 50 });
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type('xy', { delay: 50 });
+    await expectValue(page, id, 'ABCXYDEF');
+    expect(await input.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([5, 5]);
+  });
+});
+
 // Known issues, listed in doc/ControlledInputs.md. The fast typing ones are
 // races, so a run can happen to produce the right value, which test.fail()
 // reports as a failure; retries cover that.
