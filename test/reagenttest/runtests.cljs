@@ -9,7 +9,6 @@
             [reagenttest.testhooks]
             [reagenttest.testinput]
             [reagenttest.testcompiler]
-            [reagenttest.performancetest]
             [reagent.impl.template-test]
             [reagent.impl.util-test]
             [clojure.test :as test]
@@ -77,10 +76,7 @@
                :on-change #(set-run-on-load! (.. % -target -checked))}]
       "Run on load"]
      [:button {:on-click run-tests}
-      (if (= "not-run" status) "Run tests" "Run again")]
-     [:button {:on-click (fn [_e]
-                           (reagenttest.performancetest/test-create-element))}
-      "Perf test"]]))
+      (if (= "not-run" status) "Run tests" "Run again")]]))
 
 (defn init! []
   ;; This function is only used when running tests from the demo app.

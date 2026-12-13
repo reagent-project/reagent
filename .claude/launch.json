@@ -18,6 +18,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["e2e/server.mjs"],
       "port": 8091
+    },
+    {
+      "name": "bench-page",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["bench/server.mjs"],
+      "port": 8092
     }
   ]
 }

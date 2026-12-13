@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reagent benchmarks</title>
+    <style>
+      body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; color: #222; background: #fff; }
+      h1 { font-size: 20px; }
+      fieldset { display: inline-block; vertical-align: top; margin: 0 8px 8px 0; }
+      fieldset label { display: block; margin: 2px 0; }
+      input[type=number] { width: 7em; margin-left: 6px; }
+      .buttons button { margin-right: 6px; }
+      .note { color: #666; }
+      .error { color: #b00; }
+      table.results { border-collapse: collapse; margin-top: 12px; }
+      table.results th, table.results td { padding: 3px 10px; border-bottom: 1px solid #ddd; text-align: left; }
+      td.num { text-align: right; font-variant-numeric: tabular-nums; }
+      .faster { color: #070; }
+      .slower { color: #b00; }
+      /* The benchmarked components mount here; rendered but not shown. */
+      #bench-container { position: absolute; left: -10000px; top: 0; width: 1000px; }
+    </style>
+  </head>
+  <body>
+    <div id="ui"></div>
+    <div id="bench-container"></div>
+    <script src="/js/main.js"></script>
+  </body>
+</html>

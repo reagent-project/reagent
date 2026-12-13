@@ -70,6 +70,27 @@ and serves it on http://127.0.0.1:8091 (`PORT` overrides), or start `e2e-page`
 from `.claude/launch.json` to serve the last build. Run the specs with another
 `E2E_PORT` meanwhile.
 
+### Benchmarks (browser page)
+
+`npm run bench` builds the shadow-cljs `:bench` build (advanced compilation)
+and serves the benchmark page on http://127.0.0.1:8092 (`PORT` overrides;
+`bench-page` in `.claude/launch.json` serves the last build). Pick scenarios
+and options, press Run; results show median/min/mean and ± margin of error.
+"Save as baseline" (localStorage) lets a later build show the difference:
+save, rebuild with the change, reload, run again.
+
+Scenarios live in `test/reagenttest/bench/`: `mount.cljs` (table of
+cursor-derefing components, class and fn compiler; plain reactions
+create/dispose) and `as_element.cljs`; the page is `page.cljs`. Unmount time
+includes Reagent's reaction disposal, which happens in a microtask after React
+unmounts. Run-to-run noise is several percent: use enough iterations, keep the
+tab in the foreground with DevTools closed, and start Chrome with
+`--js-flags=--expose-gc` to run GC between iterations.
+`reagenttest.bench.page.run(opts)` runs it from the console or a script.
+
+If the page fails to load React after changing the `:bench` build config, the
+release cache is stale: `rm -rf .shadow-cljs/builds/bench` and rebuild.
+
 ### All environments (CI-equivalent, slow)
 
 `./run-tests.sh` runs every `test-environments/*/test.sh` (lein/cljsbuild with npm
