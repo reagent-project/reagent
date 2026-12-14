@@ -83,6 +83,57 @@
     (dispose c3)
     (is (= (running) runs))))
 
+(deftest repeated-deref
+  ;; The same atom/reaction derefed several times is captured several times
+  (let [runs (running)
+        a (rv/atom 1)
+        b (rv/atom 10)
+        mid (reaction (* 2 @a))
+        res (rv/make-reaction
+             #(+ @a @mid @a @mid (if (odd? @a) @b 0))
+             :auto-run true)]
+    (is (= 16 @res))
+    (is (= 2 (count (.-watches a))) "one watch each from mid and res")
+    (is (= 1 (count (.-watches mid))))
+    (is (= 1 (count (.-watches b))))
+    (testing "dependencies change"
+      (swap! a inc)
+      (r/flush)
+      (is (= 12 @res))
+      (is (empty? (.-watches b)) "b no longer derefed")
+      (is (= 2 (count (.-watches a))))
+      (swap! a inc)
+      (r/flush)
+      (is (= 28 @res))
+      (is (= 1 (count (.-watches b))) "b derefed again"))
+    (dispose res)
+    (is (empty? (.-watches a)))
+    (is (empty? (.-watches b)))
+    (is (nil? (.-watching mid)) "mid disposed")
+    (is (= runs (running)))))
+
+(deftest many-derefs-change
+  ;; Enough derefs (600 per run, 300 atoms and @shift each time) that the old
+  ;; and new atoms are diffed with Sets, not indexOf
+  (let [runs (running)
+        atoms (vec (for [i (range 301)] (rv/atom i)))
+        shift (rv/atom 0)
+        res (rv/make-reaction
+             #(reduce + (for [i (range 300)] @(atoms (+ i @shift))))
+             :auto-run true)
+        watched (fn [] (keep-indexed (fn [i ^clj a] (when (seq (.-watches a)) i)) atoms))]
+    (is (= (reduce + (range 300)) @res))
+    (is (= (range 300) (watched)))
+    (swap! shift inc)
+    (r/flush)
+    (is (= (reduce + (range 1 301)) @res))
+    (is (= (range 1 301) (watched)) "atom 0 unwatched, atom 300 watched")
+    (is (every? (fn [^clj a] (= 1 (count (.-watches a)))) (subvec atoms 1)))
+    (dispose res)
+    (is (empty? (watched)))
+    (is (empty? (.-watches shift)))
+    (is (= runs (running)))))
+
 (deftest test-from-reflex
   (let [runs (running)]
     (let [!counter (rv/atom 0)
