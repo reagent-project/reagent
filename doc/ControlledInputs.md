@@ -228,7 +228,11 @@ The settled function applies to every controlled input in the app:
   presses Enter, whose event handler clears the text. When the queued events
   have run, the input renders the empty value, which Reagent takes for the
   state catching up with the empty text typed earlier. The input keeps
-  showing `hi` while the state is empty.
+  showing `hi` while the state is empty. Reagent sees the same values as
+  when the state really lags behind, so it can't tell. A
+  [settled function](#existing-apps-reverting-rejected-changes) (e.g.
+  `reagent.re-frame/install!`) fixes this: once the queue is idle, the input
+  is cleared.
 - `email` and `number` inputs don't have the Selection API, so Reagent can't
   restore the cursor when it writes a different value to them. If
   `:on-change` changes the typed value of such an input, the cursor moves to

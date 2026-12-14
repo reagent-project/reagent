@@ -531,6 +531,47 @@
                 (r/flush)
                 (is (= [] @writes) "old done does nothing")))))))))
 
+(u/deftest ^:dom settled-clear-to-earlier-typed-value
+  ;; Without a hook, a clear from the app to a value typed earlier ("", a
+  ;; Backspace) while the state lags behind isn't written
+  ;; (reagenttest.testinput/async-on-change-clear-to-earlier-typed-value).
+  ;; With the hook, the check after the typing writes it once the app's
+  ;; queue is done.
+  (letfn [(run [rendered-x?]
+            (let [state (r/atom "")
+                  queue (atom [])
+                  process! (fn []
+                             (doseq [v @queue] (reset! state v))
+                             (reset! queue []))
+                  [settled-fn release!] (held-hook)
+                  c (fn []
+                      [:input {:type "text"
+                               :value @state
+                               :on-change #(swap! queue conj (.. % -target -value))}])]
+              (with-hook settled-fn
+                (fn []
+                  (with-focused-input [c]
+                    (fn [node]
+                      (type-text! node "x")
+                      (when rendered-x?
+                        (process!)
+                        (r/flush))
+                      (.setSelectionRange node 0 1)
+                      (type-text! node "")
+                      (type-text! node "h")
+                      (type-text! node "i")
+                      (r/flush)
+                      (process!)
+                      (reset! state "")
+                      (r/flush)
+                      (is (= "hi" (.-value node)) "not yet: the app's queue is busy")
+                      (release!)
+                      (r/flush)
+                      (is (= "" @state (.-value node)) "the clear is written")))))))]
+    (u/async
+      (p/do (run false)
+            (run true)))))
+
 (u/deftest settled-install-and-uninstall
   (let [other (fn [done] (done))
         warns (atom [])
