@@ -499,6 +499,37 @@
                   (r/flush)
                   (is (= "12" (.-value node))))))))))))
 
+(u/deftest ^:dom settled-fn-replaced-while-waiting
+  ;; A settled-fn replaced (e.g. by reagent.re-frame/uninstall!) while it
+  ;; holds done: the check is abandoned, the next change starts one with the
+  ;; new settled-fn, and the old done does nothing.
+  (let [state (r/atom "12")
+        [held-fn release!] (held-hook)
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change (fn [e]
+                                  (let [v (.. e -target -value)]
+                                    (when (re-matches #"\d*" v)
+                                      (reset! state v))))}])]
+    (u/async
+      (with-hook held-fn
+        (fn []
+          (with-focused-input [c]
+            (fn [node]
+              (set-cursor! node 1)
+              (type-text! node "x")
+              (r/flush)
+              (is (= "1x2" (.-value node)) "held: not reverted")
+              (r/set-input-settled-fn! (fn [done] (done)))
+              (type-text! node "y")
+              (r/flush)
+              (is (= "12" (.-value node)) "new settled-fn reverts")
+              (let [writes (spy-writes! node)]
+                (release!)
+                (r/flush)
+                (is (= [] @writes) "old done does nothing")))))))))
+
 ;;; Known limit
 
 (u/deftest ^:dom settled-unreported-async-update-loses-keys

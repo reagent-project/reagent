@@ -4,26 +4,31 @@
 
 **[compare](https://github.com/reagent-project/reagent/compare/v2.0.1...master)**
 
-### Controlled input changes
+### Breaking: controlled inputs no longer revert rejected changes
 
 Controlled inputs (`:input` and `:textarea` with `:value` and `:on-change`)
 no longer lose keys when the state is updated later, e.g. with re-frame
-`dispatch` while the event queue is busy
-([#676](https://github.com/reagent-project/reagent/issues/676)). For that,
-Reagent no longer restores the rendered value when `:on-change` keeps the
-state unchanged: it can't tell a rejected change apart from state that is
-updated later. **Breaking:** code that rejects or transforms the typed value
-by not updating the state (e.g. validation in a re-frame event handler,
-truncating to a maximum length, or re-com's `input-text` with
-`:validation-regex`) now leaves the typed text in the input. Development
-builds warn about such inputs.
+`dispatch` while the event queue is busy, also with IME composition (e.g.
+Korean) ([#676](https://github.com/reagent-project/reagent/issues/676)).
+For that, Reagent no longer puts the rendered `:value` back when
+`:on-change` keeps the state unchanged: it can't tell a rejected change
+apart from state that is updated later.
 
-To upgrade, choose one:
+**Breaking:** an input whose `:value` doesn't change after a change now
+keeps the typed text, which the state doesn't have, so what the user sees
+is no longer what the app stores. This affects validation in a re-frame
+event handler, truncating to a maximum length, dropping characters, and
+re-com's `input-text` with `:validation-regex`. Development builds warn
+about such inputs once they lose focus. Tests that check that a rejected
+value was reverted now see the typed text.
 
-- Reject or transform the value inside `:on-change`, preferably with the new
+To upgrade (a table by kind of input is in
+[Controlled inputs](doc/ControlledInputs.md#upgrading-from-201)):
+
+- Reject or transform the value inside `:on-change` with the new
   `r/reject-change!` and `r/transform-change!`. This works with synchronous
   and async state (e.g. re-frame `dispatch`), see
-  [Controlled inputs](doc/ControlledInputs.md#rejecting-a-change):
+  [Rejecting a change](doc/ControlledInputs.md#rejecting-a-change):
 
   ```clojure
   :on-change (fn [e]
@@ -33,17 +38,20 @@ To upgrade, choose one:
                    (r/reject-change! e))))
   ```
 
-- Get the revert back by installing a settled function (experimental), once
-  at startup. Reagent then reverts rejected changes once all pending state
-  updates have landed:
+- Where you can't change `:on-change` (e.g. re-com's `:validation-regex`),
+  get the revert back by installing a settled function (experimental), once
+  at startup. Reagent then reverts rejected changes once the app has applied
+  its queued state updates:
     - re-frame apps: `(reagent.re-frame/install!)`. Reagent doesn't depend
-      on re-frame; the app provides it.
+      on re-frame; the app provides it. Reads re-frame's internal router
+      state; tested with re-frame 1.4.7.
     - apps whose input state is always updated synchronously in
       `:on-change` (`reset!`/`swap!`):
       `(r/set-input-settled-fn! (fn [done] (done)))`.
 
-  The setting is global: an input whose value is stored from a `setTimeout`
-  or an IO callback, which the settled function can't see, loses keys. See
+  The setting is global: an input whose value is stored later in a way the
+  settled function can't see (a debounced dispatch, `setTimeout`, an IO
+  callback) loses keys, as in 2.0.1. See
   [Controlled inputs](doc/ControlledInputs.md#existing-apps-reverting-rejected-changes).
 
 ### Changes
@@ -57,22 +65,11 @@ To upgrade, choose one:
   by searching the arrays (or, for many atoms, with JS `Set`s) instead of
   with persistent sets. 2.5–12x faster in the `reactions-update` benchmark
   in Chromium and Firefox.
-- Fix controlled inputs losing keys when `:on-change` updates the state on a
-  later tick, e.g. with re-frame `dispatch`, also with IME composition (e.g.
-  Korean). [#676](https://github.com/reagent-project/reagent/issues/676)
-- **Breaking:** Reagent no longer restores the rendered value when
-  `:on-change` of a controlled input keeps the state unchanged, see
-  [Controlled input changes](#controlled-input-changes).
-  [#676](https://github.com/reagent-project/reagent/issues/676)
-- New `reagent.core/reject-change!` and `reagent.core/transform-change!` to
-  reject or transform a change in `:on-change` of a controlled `:input` or
-  `:textarea`, keeping the cursor where the change was made. They work also
-  when the state is updated later.
-- New, experimental: `reagent.core/set-input-settled-fn!` and
-  `reagent.re-frame/install!` revert changes that `:on-change` rejects by
-  keeping the state unchanged, once pending state updates have landed.
-- Development builds warn once per controlled input that still shows text
-  its `:value` doesn't have a second after it loses focus.
+- Controlled inputs: no lost keys with async state, new
+  `reagent.core/reject-change!` and `reagent.core/transform-change!`, new
+  experimental `reagent.core/set-input-settled-fn!` and
+  `reagent.re-frame/install!`/`uninstall!`, and a development-build warning.
+  See [Breaking: controlled inputs no longer revert rejected changes](#breaking-controlled-inputs-no-longer-revert-rejected-changes).
 - Fix controlled inputs in React StrictMode (development builds): after
   StrictMode's simulated unmount and remount, the first new value rendered
   wasn't written to the input, and the first render with state that lagged

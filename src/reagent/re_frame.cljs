@@ -8,7 +8,12 @@
   itself. Reagent doesn't depend on re-frame: the app provides it.
 
   See reagent.core/set-input-settled-fn! and \"Controlled inputs\" in the
-  docs for what this changes, and for the updates it can't see."
+  docs for what this changes, and for the updates it can't see (e.g. a
+  debounced dispatch).
+
+  re-frame has no public API for whether its event queue is idle, so this
+  reads the internal state of re-frame's router. Tested with re-frame 1.4.7;
+  another re-frame version may change it."
   (:require [re-frame.core :as rf]
             [re-frame.router :as router]
             [reagent.core :as r]))
@@ -71,7 +76,8 @@
   (r/set-input-settled-fn! settled))
 
 (defn uninstall!
-  "Undo install!."
+  "Undo install!. Checks that are waiting for the event queue are abandoned:
+  the inputs aren't reverted."
   []
   (r/set-input-settled-fn! nil)
   (rf/remove-post-event-callback ::settled)

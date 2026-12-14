@@ -369,7 +369,8 @@
 (defn reject-change!
   "Reject the change that the :on-change of a controlled input is handling:
   puts the value the input had before the change back into it, with the
-  cursor where the change was made. Call it from :on-change of an :input or
+  cursor where the change was made (at the same distance from the end of the
+  text). Call it from :on-change of an :input or
   :textarea with :value and :on-change, with the event:
 
   ```cljs
@@ -382,8 +383,9 @@
   ```
 
   Without it, a change that :on-change doesn't put into the state stays in
-  the input. The value before the change is right also when the state is
-  updated later (e.g. re-frame dispatch) and lags behind the input.
+  the input (unless set-input-settled-fn! is used). The value before the
+  change is also right when the state is updated later (e.g. re-frame
+  dispatch) and lags behind the input.
 
   Outside such an :on-change it does nothing (and warns in development
   builds)."
@@ -394,9 +396,9 @@
   "Show v in a controlled input instead of the change that its :on-change is
   handling, e.g. the typed text upper-cased or filtered. Writes v into the
   input during :on-change, with the cursor at the same distance from the end
-  of the text, and records it as the value :on-change reported. Call it from
-  :on-change of an :input or :textarea with :value and :on-change, with the
-  event, and put v into the state:
+  of the text, and treats a later render of v as the state catching up. Call
+  it from :on-change of an :input or :textarea with :value and :on-change,
+  with the event, and put v into the state:
 
   ```cljs
   [:input {:value @(rf/subscribe [:code])
@@ -423,14 +425,14 @@
 
   Opt in to reverting controlled inputs whose :on-change keeps the state
   unchanged (rejects the change without reject-change!), once the app's
-  pending state updates have landed. For apps and libraries written for the
+  pending state updates have been applied. For apps and libraries written for the
   revert that Reagent 2.0.1 and before did (e.g. validation in a re-frame
   event handler).
 
   f is called as (f done) after a change, once Reagent has flushed its
   reactions and renders. f calls done (with no arguments) when the app has
   no state updates pending, right away if there are none. Then, if Reagent's
-  queues are still empty, an input that shows something else than its
+  queues are still empty, an input that shows something other than its
   rendered :value gets the rendered value written back. If done is called
   later, the check waits for Reagent's next flush and calls f again.
 
@@ -448,9 +450,13 @@
   with Reagent 2.0.1 and before.
 
   Updates f doesn't know about (e.g. the input's value stored from a
-  setTimeout or an IO callback) are reverted too early, losing keys. The
-  check runs for every controlled input, so this also hits inputs that use
-  reject-change! or transform-change!. Without f (the default, or nil)
+  setTimeout, a debounced dispatch or an IO callback) are reverted too early,
+  losing keys. The check runs for every controlled input, so this also hits
+  inputs that use reject-change! or transform-change!. Text kept on purpose
+  (e.g. \"1.\" while the state holds the number 1) is reverted too.
+
+  There is one f for the whole app: a new call replaces it, and checks
+  waiting for the old f are abandoned. Without f (the default, or nil)
   changes are never reverted."
   [f]
   (input/set-settled-fn! f))

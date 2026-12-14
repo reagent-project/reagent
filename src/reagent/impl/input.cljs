@@ -176,8 +176,20 @@
 
 (defonce ^:private settled-fn nil)
 
+;; Incremented when settled-fn changes. A check belongs to the settled-fn it
+;; was started for: if that one is replaced (e.g. reagent.re-frame/uninstall!
+;; drops the done callbacks it holds), the check is abandoned, and the next
+;; change starts a new one.
+(defonce ^:private settled-gen 0)
+
 (defn set-settled-fn! [f]
-  (set! settled-fn f))
+  (set! settled-fn f)
+  (set! settled-gen (inc settled-gen)))
+
+(defn- settle-check-pending?
+  "A check of the current settled-fn is in flight for this input."
+  [^clj this]
+  (== settled-gen (.-cljsSettleCheck this)))
 
 (defn- revert-if-diverged
   "Write the rendered value if the input shows something else. Changes
@@ -190,36 +202,46 @@
 
 (declare check-settled)
 
-(defn- ask-settled [^clj this]
-  (if (or (nil? settled-fn) (not (.-cljsInputLive this)))
-    (set! (.-cljsSettleCheck this) false)
+(defn- end-settle-check [^clj this]
+  (set! (.-cljsSettleCheck this) nil))
+
+(defn- ask-settled [^clj this gen]
+  (cond
+    ;; Abandoned: settled-fn was replaced since the check started.
+    (not (== gen settled-gen)) nil
+
+    (or (nil? settled-fn) (not (.-cljsInputLive this)))
+    (end-settle-check this)
+
+    :else
     ;; JS object: done may be called synchronously (settled now) or later
     ;; (start over), and only once.
     (let [state #js {:sync true :called false}]
       (settled-fn (fn done []
                     (when-not (.-called state)
                       (set! (.-called state) true)
-                      (when-not (.-sync state)
+                      (when (and (not (.-sync state))
+                                 (== gen settled-gen))
                         ;; Settled now. If Reagent has nothing queued (the
                         ;; updates changed nothing it renders, e.g. a
                         ;; rejected change), the rendered value is final;
                         ;; otherwise flush and ask again.
                         (if (batch/idle?)
-                          (do (set! (.-cljsSettleCheck this) false)
+                          (do (end-settle-check this)
                               (revert-if-diverged this))
-                          (check-settled this))))))
+                          (check-settled this gen))))))
       (set! (.-sync state) false)
       (when (.-called state)
-        (set! (.-cljsSettleCheck this) false)
+        (end-settle-check this)
         (revert-if-diverged this)))))
 
-(defn- check-settled [^clj this]
-  (batch/do-when-idle #(ask-settled this)))
+(defn- check-settled [^clj this gen]
+  (batch/do-when-idle #(ask-settled this gen)))
 
 (defn- schedule-settled-check [^clj this]
-  (when-not (.-cljsSettleCheck this)
-    (set! (.-cljsSettleCheck this) true)
-    (check-settled this)))
+  (when-not (settle-check-pending? this)
+    (set! (.-cljsSettleCheck this) settled-gen)
+    (check-settled this settled-gen)))
 
 (defn input-handle-change [^clj this on-change e]
   ;; The DOM is the truth while the user types: the typed value is only
@@ -300,7 +322,8 @@
   input, like transform-change! with that value."
   [e]
   (when-some [node (change-node e "reject-change!")]
-    (set! (.-value node) (.-previous *change*))))
+    (let [^js c *change*]
+      (set! (.-value node) (.-previous c)))))
 
 (def ^:dynamic *diverged-check-delay*
   "Milliseconds after an input loses focus before the development-build check
@@ -324,7 +347,7 @@
                      (not (.-cljsDivergedWarned this))
                      ;; With a settled hook, a check that will revert the
                      ;; text is still waiting for the app's updates.
-                     (not (.-cljsSettleCheck this))
+                     (not (settle-check-pending? this))
                      (not (identical? node (get-true-active-element)))
                      (not= (.-value node) (str (.-cljsRenderedValue this))))
             (set! (.-cljsDivergedWarned this) true)
@@ -335,8 +358,10 @@
                   (pr-str (.-cljsRenderedValue this)) ". Reagent doesn't put "
                   "the :value back when :on-change keeps the state unchanged. "
                   "To reject a change, call reagent.core/reject-change! in "
-                  ":on-change. (Development builds only; it can also be state "
-                  "that is updated slowly.)"))))))
+                  ":on-change. For code written for the old revert (e.g. "
+                  "re-com's :validation-regex), see "
+                  "reagent.core/set-input-settled-fn!. (Development builds "
+                  "only; it can also be state that is updated slowly.)"))))))
    *diverged-check-delay*))
 
 (defn- input-handle-blur
