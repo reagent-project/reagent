@@ -705,6 +705,28 @@
           (r/flush)
           (is (= "1" (.-value node)) "new value from the app is written"))))))
 
+(u/deftest ^:dom controlled-input-on-blur
+  ;; Reagent wraps :on-blur of a controlled input; the wrapper calls the
+  ;; :on-blur of the latest render.
+  (let [state (r/atom "")
+        label (r/atom :first)
+        blurs (atom [])
+        c (fn []
+            (let [l @label]
+              [:input {:type "text"
+                       :value @state
+                       :on-change #(reset! state (.. % -target -value))
+                       :on-blur #(swap! blurs conj l)}]))]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (.blur node)
+          (reset! label :second)
+          (r/flush)
+          (.focus node)
+          (.blur node)
+          (is (= [:first :second] @blurs)))))))
+
 (u/deftest ^:dom async-on-change-transform-change
   ;; Async state with r/transform-change!: renders of transformed values that
   ;; lag behind the input aren't written over keys typed since (without it,

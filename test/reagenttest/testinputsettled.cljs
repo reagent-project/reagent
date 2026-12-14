@@ -12,6 +12,7 @@
             [promesa.core :as p]
             [re-frame.core :as rf]
             [re-frame.db :as rf-db]
+            [re-frame.loggers :as rf-loggers]
             [reagent.core :as r]
             [reagent.debug :as d]
             [reagent.impl.input :as input]
@@ -529,6 +530,33 @@
                 (release!)
                 (r/flush)
                 (is (= [] @writes) "old done does nothing")))))))))
+
+(u/deftest settled-install-and-uninstall
+  (let [other (fn [done] (done))
+        warns (atom [])
+        loggers (rf-loggers/get-loggers)]
+    (rf/set-loggers! {:warn (fn [& args] (swap! warns conj args))})
+    (try
+      (testing "install! twice (e.g. hot reload): no re-frame overwrite warning"
+        (settled/install!)
+        (settled/install!)
+        (is (identical? settled/settled (input/get-settled-fn)))
+        (is (= [] @warns)))
+      (testing "uninstall! leaves a settled-fn installed since in place"
+        (r/set-input-settled-fn! other)
+        (settled/uninstall!)
+        (is (identical? other (input/get-settled-fn)))
+        (r/set-input-settled-fn! nil))
+      (testing "install! after uninstall!"
+        (settled/install!)
+        (is (identical? settled/settled (input/get-settled-fn)))
+        (settled/uninstall!)
+        (is (nil? (input/get-settled-fn)))
+        (settled/uninstall!)
+        (is (= [] @warns) "no re-frame warnings"))
+      (finally
+        (rf/set-loggers! loggers)
+        (r/set-input-settled-fn! nil)))))
 
 ;;; Known limit
 

@@ -28,7 +28,7 @@ typed, say so in `:on-change`:
 Reagent 2.0.1 and before put the rendered `:value` back into the input a
 moment after a change that `:on-change` didn't store. When the state was
 updated later (e.g. re-frame `dispatch` with a busy event queue), that lost
-keys ([#676](https://github.com/reagent-project/reagent/issues/676)), so it
+keystrokes ([#676](https://github.com/reagent-project/reagent/issues/676)), so it
 was removed. An input whose `:value` doesn't change after a change now keeps
 the typed text, which the state doesn't have: **what the user sees is no
 longer what your app stores or submits.**
@@ -88,7 +88,7 @@ and the transformed value when:
 
 - the state is updated later (e.g. re-frame `dispatch`). Otherwise the later
   render of the transformed value looks like a new value from the
-  application, and writing it loses the keys typed meanwhile.
+  application, and writing it loses the keystrokes typed meanwhile.
 - the transformed value equals the current state (e.g. a dropped character).
   Nothing is rendered then, and the typed text would stay.
 
@@ -106,16 +106,37 @@ Store exactly that value:
 Transform in `:on-change`, not in the re-frame event handler: Reagent only
 knows about the values `:on-change` sees.
 
+### IME composition
+
+While an IME composes text (e.g. Chinese pinyin, where `ni hao` becomes
+`你好`), `:on-change` sees the composition text. Changing it (e.g.
+upper-casing the pinyin letters), with `r/transform-change!` or through the
+state, breaks the composition. Store the text as typed while
+`(.. e -nativeEvent -isComposing)` is true; the next change after the
+composition transforms the whole text:
+
+```clojure
+:on-change (fn [e]
+             (let [v (.. e -target -value)]
+               (if (.. e -nativeEvent -isComposing)
+                 (rf/dispatch [:set-code v])
+                 (let [t (str/upper-case v)]
+                   (r/transform-change! e t)
+                   (rf/dispatch [:set-code t])))))
+```
+
 Setting the input's value yourself in `:on-change`
 (`(set! (.. e -target -value) v)`) works like `r/transform-change!`. Don't
 set a value from the last render (e.g. captured when the component
-rendered), or from state that is updated later: if keys were typed since,
+rendered), or from state that is updated later: if keystrokes were typed since,
 it is older than the input, and writing it loses them.
 
 ### Cursor
 
 When `:on-change` rejects or transforms a change, the cursor stays where the
-key was typed: at the same distance from the end of the text. To put the
+key was typed: at the same distance from the end of the text. If a key
+replaced a selected range and the change is rejected, the text comes back
+but the selection doesn't: the cursor is put where the range ended. To put the
 cursor somewhere else, e.g. at the end, do it after the event:
 
 ```clojure
@@ -141,7 +162,8 @@ warning never changes the input. It can miss inputs: it only checks after the
 input loses focus, and not if the input is unmounted first (e.g. a form that
 is closed on submit). State that is updated more than a second after the
 input loses focus, or text kept on purpose (e.g. `"1."` while the state
-holds the number `1`), can trigger it too.
+holds the number `1`), can trigger it too. To avoid that, keep the text as
+typed in the state (e.g. `"1."`) and parse it where the number is used.
 
 ## Existing apps: reverting rejected changes
 
@@ -187,14 +209,14 @@ The settled function applies to every controlled input in the app:
   transforming in `:on-change` (with `r/reject-change!` or
   `r/transform-change!`) so that the value matches what the event handler
   stores works best.
-- **Loses keys:** an input whose value is stored later in a way the settled
+- **Loses keystrokes:** an input whose value is stored later in a way the settled
   function can't see: a debounced dispatch, a `setTimeout`, an IO callback
   (e.g. the response to a request), or re-frame effects that do that
   (`:dispatch-later`, HTTP effects). The input is reverted before the update
   lands. This also happens in inputs that use `r/reject-change!` or
   `r/transform-change!`, and doesn't happen without a settled function.
 - Reverted too: text kept on purpose (e.g. `"1."` while the state holds the
-  number `1`), and keys typed after a rejected key before the revert (the
+  number `1`), and keystrokes typed after a rejected one before the revert (the
   whole text `"1x2"` is rejected). IME composition text (e.g. Korean) that is
   rejected is reverted in the middle of the composition, as in 2.0.1.
 
@@ -234,7 +256,7 @@ Then open http://127.0.0.1:8091.
 Reagent renders asynchronously: the DOM is updated some time after the
 event handler, not during it. Writing a value into an input moves the cursor
 to the end, so a controlled input that React updates later would make the
-cursor jump when typing in the middle, and could lose keys typed before the
+cursor jump when typing in the middle, and could lose keystrokes typed before the
 render.
 
 So Reagent turns its controlled inputs into uncontrolled React inputs (React
@@ -254,7 +276,7 @@ If a JS component (e.g. a text field from a component library) renders the
 input element, Reagent only sees the component and the workaround isn't
 applied. Such a controlled input behaves badly even when `:on-change` updates
 a ratom synchronously: the cursor jumps to the end when typing in the middle,
-fast typing loses keys, and IME input (e.g. Korean or Chinese) doubles letters.
+fast typing loses keystrokes, and IME input (e.g. Korean or Chinese) doubles letters.
 `r/reject-change!` and `r/transform-change!` don't work there either (they
 only warn). The test page under [Trying it out](#trying-it-out) shows this,
 next to the same component with Reagent's input passed to it.

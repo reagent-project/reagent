@@ -16,7 +16,9 @@
   another re-frame version may change it."
   (:require [re-frame.core :as rf]
             [re-frame.router :as router]
-            [reagent.core :as r]))
+            [reagent.core :as r]
+            [reagent.debug :refer-macros [warn]]
+            [reagent.impl.input :as input]))
 
 ;; Reads re-frame's router state: the mutable fields of the EventQueue
 ;; deftype. re-frame has no public API for whether its queue is idle.
@@ -24,6 +26,15 @@
 (defonce ^:private waiting #js [])
 
 (defonce ^:private poll-timer nil)
+
+(defonce ^:private callback-added? false)
+
+(defn- router-readable?
+  "re-frame's router has the fields queue-idle? reads (re-frame 1.4.7)."
+  []
+  (let [q router/event-queue]
+    (and (keyword? (.-fsm-state q))
+         (some? (.-queue q)))))
 
 (defn- queue-idle?
   "No events queued or being processed."
@@ -70,17 +81,35 @@
   "Experimental. Revert controlled inputs whose :on-change keeps the state
   unchanged, once re-frame's event queue and Reagent's render queue are
   idle. Installs settled with reagent.core/set-input-settled-fn! and a
-  re-frame post-event callback. Global: affects every controlled input."
+  re-frame post-event callback. Global: affects every controlled input.
+
+  The post-event callback ends a wait when the queue runs out of events.
+  While inputs wait, the queue is also checked every 50 ms, for runs that
+  end without post-event callbacks (an event handler that throws).
+
+  Can be called again (e.g. on hot reload). If re-frame's router doesn't
+  look like re-frame 1.4.7's, warns and installs nothing."
   []
-  (rf/add-post-event-callback ::settled on-event)
-  (r/set-input-settled-fn! settled))
+  (if-not (router-readable?)
+    (warn "reagent.re-frame/install!: can't read the state of re-frame's "
+          "event queue (tested with re-frame 1.4.7). Rejected input changes "
+          "won't be reverted.")
+    (do (when-not callback-added?
+          (rf/add-post-event-callback ::settled on-event)
+          (set! callback-added? true))
+        (when-not (identical? settled (input/get-settled-fn))
+          (r/set-input-settled-fn! settled)))))
 
 (defn uninstall!
   "Undo install!. Checks that are waiting for the event queue are abandoned:
-  the inputs aren't reverted."
+  the inputs aren't reverted. Leaves a settled function installed since
+  with reagent.core/set-input-settled-fn! in place."
   []
-  (r/set-input-settled-fn! nil)
-  (rf/remove-post-event-callback ::settled)
+  (when (identical? settled (input/get-settled-fn))
+    (r/set-input-settled-fn! nil))
+  (when callback-added?
+    (rf/remove-post-event-callback ::settled)
+    (set! callback-added? false))
   (when (some? poll-timer)
     (js/clearTimeout poll-timer)
     (set! poll-timer nil))

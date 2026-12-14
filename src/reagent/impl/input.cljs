@@ -186,6 +186,8 @@
   (set! settled-fn f)
   (set! settled-gen (inc settled-gen)))
 
+(defn get-settled-fn [] settled-fn)
+
 (defn- settle-check-pending?
   "A check of the current settled-fn is in flight for this input."
   [^clj this]
@@ -419,12 +421,17 @@
       (js-delete jsprops "value")
       (set! (.-defaultValue jsprops) value)
       (set! (.-onChange jsprops) #(input-handle-change this on-change %))
-      (let [on-blur (.-onBlur jsprops)]
-        (set! (.-onBlur jsprops)
+      ;; One wrapper per input, not a new fn each render: the latest
+      ;; :on-blur is read from the instance.
+      (set! (.-cljsOnBlur this) (.-onBlur jsprops))
+      (when-not (.-reagentBlurFn this)
+        (set! (.-reagentBlurFn this)
               (fn [e]
                 (input-handle-blur this)
-                (when (fn? on-blur)
-                  (on-blur e)))))
+                (let [on-blur (.-cljsOnBlur this)]
+                  (when (fn? on-blur)
+                    (on-blur e))))))
+      (set! (.-onBlur jsprops) (.-reagentBlurFn this))
       (set! (.-ref jsprops) (.-reagentRefFn this)))))
 
 (defn input-mount [^clj this]

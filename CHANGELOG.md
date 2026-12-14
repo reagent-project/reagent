@@ -7,7 +7,7 @@
 ### Breaking: controlled inputs no longer revert rejected changes
 
 Controlled inputs (`:input` and `:textarea` with `:value` and `:on-change`)
-no longer lose keys when the state is updated later, e.g. with re-frame
+no longer lose keystrokes when the state is updated later, e.g. with re-frame
 `dispatch` while the event queue is busy, also with IME composition (e.g.
 Korean) ([#676](https://github.com/reagent-project/reagent/issues/676)).
 For that, Reagent no longer puts the rendered `:value` back when
@@ -51,7 +51,7 @@ To upgrade (a table by kind of input is in
 
   The setting is global: an input whose value is stored later in a way the
   settled function can't see (a debounced dispatch, `setTimeout`, an IO
-  callback) loses keys, as in 2.0.1. See
+  callback) loses keystrokes, as in 2.0.1. See
   [Controlled inputs](doc/ControlledInputs.md#existing-apps-reverting-rejected-changes).
 
 ### Changes
@@ -65,15 +65,17 @@ To upgrade (a table by kind of input is in
   by searching the arrays (or, for many atoms, with JS `Set`s) instead of
   with persistent sets. 2.5–12x faster in the `reactions-update` benchmark
   in Chromium and Firefox.
-- Controlled inputs: no lost keys with async state, new
+- Controlled inputs: no lost keystrokes with async state, new
   `reagent.core/reject-change!` and `reagent.core/transform-change!`, new
   experimental `reagent.core/set-input-settled-fn!` and
   `reagent.re-frame/install!`/`uninstall!`, and a development-build warning.
   See [Breaking: controlled inputs no longer revert rejected changes](#breaking-controlled-inputs-no-longer-revert-rejected-changes).
+  Controlled inputs now always get an `onBlur` handler from Reagent, which
+  calls the `:on-blur` given to them.
 - Fix controlled inputs in React StrictMode (development builds): after
   StrictMode's simulated unmount and remount, the first new value rendered
   wasn't written to the input, and the first render with state that lagged
-  behind the typed text could lose keys.
+  behind the typed text could lose keystrokes.
   [#688](https://github.com/reagent-project/reagent/issues/688)
 - Fix the cursor and the last character of a controlled text input being cut
   off in Chrome when `:on-change` changes the value (e.g. upper-cases it) of

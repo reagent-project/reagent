@@ -370,7 +370,7 @@
   "Reject the change that the :on-change of a controlled input is handling:
   puts the value the input had before the change back into it, with the
   cursor where the change was made (at the same distance from the end of the
-  text). Call it from :on-change of an :input or
+  text). A selected range that the change replaced isn't selected again. Call it from :on-change of an :input or
   :textarea with :value and :on-change, with the event:
 
   ```cljs
@@ -410,10 +410,13 @@
 
   Needed when the state is updated later (e.g. re-frame dispatch): without
   it, the later render of the transformed value looks like a new value from
-  the app and is written over keys typed meanwhile. Also needed when the
+  the app and is written over keystrokes typed meanwhile. Also needed when the
   transformed value equals the current state (e.g. a dropped character), as
   nothing is rendered then. With synchronous state, a transform through the
   state alone works too.
+
+  Don't change the text while an IME composes it
+  ((.. e -nativeEvent -isComposing) is true): that breaks the composition.
 
   Outside such an :on-change it does nothing (and warns in development
   builds)."
@@ -431,7 +434,11 @@
 
   f is called as (f done) after a change, once Reagent has flushed its
   reactions and renders. f calls done (with no arguments) when the app has
-  no state updates pending, right away if there are none. Then, if Reagent's
+  no state updates pending, right away if there are none. done is a
+  callback, not a promise, so that Reagent can tell \"nothing pending now\"
+  (done called before f returns) from \"pending, wait\". Only the first call
+  of each done counts. f may be called several times for one change, and
+  once for each input that changed. Then, if Reagent's
   queues are still empty, an input that shows something other than its
   rendered :value gets the rendered value written back. If done is called
   later, the check waits for Reagent's next flush and calls f again.
@@ -446,12 +453,12 @@
   Use that only if every controlled input's state is updated synchronously
   in :on-change (reset!/swap! on ratoms or cursors). With re-frame, call
   reagent.re-frame/install! instead: with (fn [done] (done)), re-frame's
-  dispatch looks like a rejected change, and inputs lose keys like they did
+  dispatch looks like a rejected change, and inputs lose keystrokes like they did
   with Reagent 2.0.1 and before.
 
   Updates f doesn't know about (e.g. the input's value stored from a
   setTimeout, a debounced dispatch or an IO callback) are reverted too early,
-  losing keys. The check runs for every controlled input, so this also hits
+  losing keystrokes. The check runs for every controlled input, so this also hits
   inputs that use reject-change! or transform-change!. Text kept on purpose
   (e.g. \"1.\" while the state holds the number 1) is reverted too.
 
