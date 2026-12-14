@@ -11,7 +11,8 @@
 - Faster re-runs of reactions and components whose derefed atoms change
   between runs (e.g. conditional derefs): the old and new atoms are compared
   by searching the arrays (or, for many atoms, with JS `Set`s) instead of
-  with persistent sets. 2–4x faster in the `reactions-update` benchmark.
+  with persistent sets. 2.5–12x faster in the `reactions-update` benchmark
+  in Chromium and Firefox.
 - Fix controlled inputs losing keys when `:on-change` updates the state on a
   later tick, e.g. with re-frame `dispatch`: a render with state that lags
   behind newer typed text no longer overwrites it. This also fixes IME
