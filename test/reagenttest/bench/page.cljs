@@ -92,11 +92,11 @@
          :f #(mount/reactions-update-once reactions 10 1 4)}
         {:name (str "reactions-update " reactions "x10, reordered")
          :f #(mount/reactions-update-once reactions 10 :reorder 4)}
-        ;; Over linear-diff-max, so this one diffs with Sets. Same number of
-        ;; derefs per toggle as the x10 scenarios.
-        (let [n (quot reactions 20)]
-          {:name (str "reactions-update " n "x200, 1 changes")
-           :f #(mount/reactions-update-once n 200 1 4)})])
+        ;; 300x300 is over linear-diff-max, so this one diffs with Sets.
+        ;; About the same number of derefs per toggle as the x10 scenarios.
+        (let [n (quot reactions 30)]
+          {:name (str "reactions-update " n "x300, 1 changes")
+           :f #(mount/reactions-update-once n 300 1 4)})])
      (when (selected :as-element)
        [{:name (str "as-element class " elements)
          :f #(as-element/class-once elements)}

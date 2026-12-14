@@ -113,7 +113,8 @@
     (is (= runs (running)))))
 
 (deftest many-derefs-change
-  ;; Enough derefs that the old and new atoms are diffed with Sets, not indexOf
+  ;; Enough derefs (600 per run, 300 atoms and @shift each time) that the old
+  ;; and new atoms are diffed with Sets, not indexOf
   (let [runs (running)
         atoms (vec (for [i (range 301)] (rv/atom i)))
         shift (rv/atom 0)

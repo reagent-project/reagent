@@ -5,7 +5,7 @@
   the atoms added and removed between the old and new derefed arrays with
   indexOf, and with JS Sets. Run at several dep counts, it shows where the
   two break even, which is what reagent.ratom/linear-diff-max is set from
-  (128x128 at the time of writing).
+  (256x256 at the time of writing).
 
   Uses 200 different array pairs per size, so the JIT can't specialize on
   one input. With one atom changed, most indexOf lookups hit halfway

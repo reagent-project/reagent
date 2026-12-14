@@ -344,9 +344,10 @@
 
 ;; When a reaction's derefed atoms change, the old and new arrays are diffed
 ;; with indexOf while (* old-count new-count) is at most this, and with JS
-;; Sets above it. 128x128 is about where indexOf and Sets break even in
-;; Chromium; in Firefox indexOf stays faster past 256 deps.
-(def ^:private ^:const linear-diff-max 16384)
+;; Sets above it. In Chrome and Firefox indexOf is still faster at 256 deps
+;; (the bench page's diff group, test/reagenttest/bench/diff.cljs, puts the
+;; break-even in Chrome between 256 and 512), so 256x256 stays below it.
+(def ^:private ^:const linear-diff-max 65536)
 
 (defn- handle-reaction-change [^clj this sender old new]
   (._handle-change this sender old new))
