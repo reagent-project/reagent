@@ -81,7 +81,9 @@ save, rebuild with the change, reload, run again.
 
 Scenarios live in `test/reagenttest/bench/`: `mount.cljs` (table of
 cursor-derefing components, class and fn compiler; plain reactions
-create/dispose) and `as_element.cljs`; the page is `page.cljs`. Unmount time
+create/dispose and with changing deps), `as_element.cljs` and `diff.cljs`
+(the dep diff alone, indexOf vs Sets, to check `linear-diff-max` in
+`ratom.cljs`); the page is `page.cljs`. Unmount time
 includes Reagent's reaction disposal, which happens in a microtask after React
 unmounts. Run-to-run noise is several percent: use enough iterations, keep the
 tab in the foreground with DevTools closed, and start Chrome with

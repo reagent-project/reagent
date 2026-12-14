@@ -11,6 +11,7 @@
   (:require [reagent.core :as r]
             [reagent.dom.client :as rdomc]
             [reagenttest.bench.as-element :as as-element]
+            [reagenttest.bench.diff :as diff]
             [reagenttest.bench.mount :as mount]))
 
 (defn- gc-available? [] (exists? js/gc))
@@ -66,7 +67,8 @@
   [[:table "Table mount/unmount (class + fn compiler)"]
    [:reactions "Reactions create/dispose (no React)"]
    [:reactions-update "Reactions with changing deps (no React)"]
-   [:as-element "as-element (class, fn, defc)"]])
+   [:as-element "as-element (class, fn, defc)"]
+   [:diff "Dep diff: indexOf vs Sets (linear-diff-max)"]])
 
 (defn- scenarios [{:keys [rows cols reactions deps elements]} selected]
   (let [container (js/document.getElementById "bench-container")
@@ -89,14 +91,24 @@
         {:name (str "reactions-update " reactions "x10, 1 changes")
          :f #(mount/reactions-update-once reactions 10 1 4)}
         {:name (str "reactions-update " reactions "x10, reordered")
-         :f #(mount/reactions-update-once reactions 10 :reorder 4)}])
+         :f #(mount/reactions-update-once reactions 10 :reorder 4)}
+        ;; Over linear-diff-max, so this one diffs with Sets. Same number of
+        ;; derefs per toggle as the x10 scenarios.
+        (let [n (quot reactions 20)]
+          {:name (str "reactions-update " n "x200, 1 changes")
+           :f #(mount/reactions-update-once n 200 1 4)})])
      (when (selected :as-element)
        [{:name (str "as-element class " elements)
          :f #(as-element/class-once elements)}
         {:name (str "as-element fn " elements)
          :f #(as-element/functional-once elements)}
         {:name (str "as-element defc " elements)
-         :f #(as-element/defc-once elements)}]))))
+         :f #(as-element/defc-once elements)}])
+     (when (selected :diff)
+       (for [[changing label] [[:one "1 changes"] [:all "all change"]]
+             k [16 64 128 256 512]]
+         {:name (str "diff " k " deps, " label)
+          :f #(diff/diff-once k changing)})))))
 
 (defn- run-scenarios
   "Runs scenarios one by one, calling (on-result result) after each one.
@@ -110,7 +122,7 @@
                              (.then (fn [res]
                                       (on-result res)
                                       (.then (next-frame) #(conj acc res))))))))
-            (next-frame)
+            (.then (next-frame) (constantly []))
             (scenarios opts selected))))
 
 ;;; State
@@ -263,8 +275,8 @@
 (defn ^:export run
   "For scripting from the console or Playwright: runs with the given options
   (JS object, missing keys use the defaults; groups: array of
-  \"table\"/\"reactions\"/\"as-element\"), returns a Promise of the results
-  as JS."
+  \"table\"/\"reactions\"/\"reactions-update\"/\"as-element\"/\"diff\"),
+  returns a Promise of the results as JS."
   [js-opts]
   (let [o (js->clj js-opts :keywordize-keys true)
         selected (if-some [g (:groups o)]
