@@ -1,7 +1,8 @@
 (ns reagent.impl.input
   (:require [reagent.impl.component :as comp]
             [reagent.impl.batching :as batch]
-            [reagent.impl.protocols :as p]))
+            [reagent.impl.protocols :as p]
+            [reagent.debug :refer-macros [dev? warn]]))
 
 ;; <input type="??" >
 ;; The properites 'selectionStart' and 'selectionEnd' only exist on some inputs
@@ -16,6 +17,11 @@
 (declare input-component-set-value)
 
 (def ^:dynamic *force-set-dom-value* false)
+
+(def ^:dynamic *change*
+  "While a controlled input's on-change runs: a JS object with the input node
+  and its value before the change, for reject-change!."
+  nil)
 
 (defn get-true-active-element []
   ;; For controlled inputs `input-node-set-value` tries to do some heurestics to
@@ -135,35 +141,140 @@
     ;; A render that didn't change the value (e.g. a parent re-rendered) while
     ;; on-change values are pending carries state that lags behind the DOM:
     ;; its value was rendered before the user typed the pending values.
-    ;; Writing it would lose them. A rejected change is still reverted by the
-    ;; check scheduled in input-handle-change.
+    ;; Writing it would lose them.
     (when-not (and (some? (.-cljsPendingValues this))
                    (= rendered-value committed-value))
       (input-component-set-value this))))
 
 (defn input-handle-change [^clj this on-change e]
-  (let [v (-> e .-target .-value)]
+  ;; The DOM is the truth while the user types: the typed value is only
+  ;; replaced when the input renders a new value that on-change didn't report.
+  ;; If on-change keeps the state unchanged (rejects the change), the typed
+  ;; text stays: Reagent can't tell that apart from state that is updated
+  ;; later (e.g. re-frame dispatch while the event queue is busy), and
+  ;; restoring the rendered value then would lose keys (#676). To reject or
+  ;; transform a change, on-change calls reject-change! or transform-change!,
+  ;; or sets the node's value itself.
+  (let [node (.-target e)
+        v (.-value node)
+        previous (.-cljsDOMValue this)
+        cursor (when (has-selection-api? (.-type node))
+                 (.-selectionStart node))]
     (set! (.-cljsDOMValue this) v)
     (when (nil? (.-cljsPendingValues this))
       (set! (.-cljsPendingValues this) #js []))
-    (.push (.-cljsPendingValues this) v))
-  (try
-    (on-change e)
-    (finally
-      ;; Make sure the DOM is updated even if the input isn't re-rendered,
-      ;; in case on-change wants to keep the value unchanged.
-      ;; Check after a macrotask, scheduled after on-change, so that state
-      ;; updated on a later tick (setTimeout, re-frame dispatch) is rendered
-      ;; first. Only the check of the latest change runs, so it isn't done
-      ;; before the state for that change had a chance to update.
-      (let [n (inc (or (.-cljsChangeCount this) 0))]
-        (set! (.-cljsChangeCount this) n)
-        (js/setTimeout (fn []
-                         (batch/do-after-render
-                          (fn []
-                            (when (== n (.-cljsChangeCount this))
-                              (input-component-set-value this)))))
-                       0)))))
+    (.push (.-cljsPendingValues this) v)
+    (try
+      ;; Properties set with set!, not a #js literal: its quoted keys would
+      ;; not match the renamed property names under advanced compilation.
+      (binding [*change* (let [c #js {}]
+                           (set! (.-node c) node)
+                           (set! (.-previous c) previous)
+                           c)]
+        (on-change e))
+      (finally
+        ;; Also if on-change throws: it may have written the node first.
+        (let [nv (.-value node)]
+          (when-not (identical? nv v)
+            ;; on-change wrote the node: that's the text in the DOM now, and
+            ;; what on-change reported instead of the typed value. A later
+            ;; render of it (e.g. transformed async state) is the state
+            ;; catching up, not a new value.
+            (set! (.-cljsDOMValue this) nv)
+            (when-some [pending (.-cljsPendingValues this)]
+              (if (= nv (.-cljsRenderedValue this))
+                ;; The state already has it (e.g. a rejected change with sync
+                ;; state). nil means nothing is pending, see
+                ;; input-component-did-update.
+                (set! (.-cljsPendingValues this) nil)
+                (aset pending (dec (.-length pending)) nv)))
+            ;; Writing the value moved the cursor to the end. Keep its
+            ;; distance from the end instead, like input-node-set-value,
+            ;; unless on-change moved the cursor itself. A cursor that
+            ;; on-change put at the end looks the same as the browser's
+            ;; jump, so it is moved too (documented).
+            (when (and (some? cursor)
+                       (== (count nv) (.-selectionStart node) (.-selectionEnd node)))
+              (set-cursor-from-end! node nv (- (count v) cursor)))))))))
+
+(defn- change-node
+  "The input node of the change on-change is handling, if e is its event.
+  Otherwise warns, naming f."
+  [e f]
+  (let [c *change*
+        node (.-target e)]
+    (if (and (some? c) (identical? node (.-node c)))
+      node
+      (do (warn f " was called outside the :on-change of a controlled :input "
+                "or :textarea (one with :value and :on-change). It does "
+                "nothing.")
+          nil))))
+
+(defn transform-change!
+  "Write v into the input as the result of the change being handled.
+  input-handle-change then treats it as a value on-change wrote, and as the
+  value on-change reported."
+  [e v]
+  (when-some [node (change-node e "transform-change!")]
+    (set! (.-value node) v)))
+
+(defn reject-change!
+  "Put the value the input had before the change being handled back into the
+  input, like transform-change! with that value."
+  [e]
+  (when-some [node (change-node e "reject-change!")]
+    (set! (.-value node) (.-previous *change*))))
+
+(def ^:dynamic *diverged-check-delay*
+  "Milliseconds after an input loses focus before the development-build check
+  for text that its :value never caught up with."
+  1000)
+
+(defn- check-diverged
+  "Development builds: warn once per input if, some time after it lost focus,
+  it still shows text that its :value doesn't have. That's usually an
+  on-change that rejects or transforms a change by keeping the state
+  unchanged, which Reagent no longer reverts (#676). Only warns, never writes
+  the value: a slow state update would look the same."
+  [^clj this]
+  (js/setTimeout
+   (fn []
+     (batch/do-after-render
+      (fn []
+        (let [node (.-inputEl this)]
+          (when (and (.-cljsInputLive this)
+                     (some? node)
+                     (not (.-cljsDivergedWarned this))
+                     (not (identical? node (get-true-active-element)))
+                     (not= (.-value node) (str (.-cljsRenderedValue this))))
+            (set! (.-cljsDivergedWarned this) true)
+            (warn "A controlled " (.toLowerCase (.-tagName node))
+                  (when-some [id (not-empty (or (not-empty (.-id node)) (.-name node)))]
+                    (str " (" id ")"))
+                  " shows " (pr-str (.-value node)) " but its :value is "
+                  (pr-str (.-cljsRenderedValue this)) ". Reagent doesn't put "
+                  "the :value back when :on-change keeps the state unchanged. "
+                  "To reject a change, call reagent.core/reject-change! in "
+                  ":on-change. (Development builds only; it can also be state "
+                  "that is updated slowly.)"))))))
+   *diverged-check-delay*))
+
+(defn- input-handle-blur
+  "Forget the pending on-change values once the input has lost focus. Values
+  that the state never takes (e.g. a change on-change rejected by keeping the
+  state unchanged) would otherwise stay pending, and a later new value from
+  the app that equals one of them would be taken for a lagging render and not
+  written. Done after the next render, so that a render of the last typed
+  value is still recognized; a render of an older value after that is
+  written, and the later renders catch up. Skipped if the input has focus
+  again by then."
+  [^clj this]
+  (batch/do-after-render
+   (fn []
+     (when-not (identical? (.-inputEl this) (get-true-active-element))
+       (set! (.-cljsPendingValues this) nil))))
+  (when (dev?)
+    (check-diverged this)))
 
 (defn input-render-setup
   [^clj this ^js jsprops]
@@ -203,6 +314,12 @@
       (js-delete jsprops "value")
       (set! (.-defaultValue jsprops) value)
       (set! (.-onChange jsprops) #(input-handle-change this on-change %))
+      (let [on-blur (.-onBlur jsprops)]
+        (set! (.-onBlur jsprops)
+              (fn [e]
+                (input-handle-blur this)
+                (when (fn? on-blur)
+                  (on-blur e)))))
       (set! (.-ref jsprops) (.-reagentRefFn this)))))
 
 (defn input-mount [^clj this]
