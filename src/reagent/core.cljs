@@ -418,6 +418,43 @@
   [e v]
   (input/transform-change! e v))
 
+(defn set-input-settled-fn!
+  "Experimental, may change.
+
+  Opt in to reverting controlled inputs whose :on-change keeps the state
+  unchanged (rejects the change without reject-change!), once the app's
+  pending state updates have landed. For apps and libraries written for the
+  revert that Reagent 2.0.1 and before did (e.g. validation in a re-frame
+  event handler).
+
+  f is called as (f done) after a change, once Reagent has flushed its
+  reactions and renders. f calls done (with no arguments) when the app has
+  no state updates pending, right away if there are none. Then, if Reagent's
+  queues are still empty, an input that shows something else than its
+  rendered :value gets the rendered value written back. If done is called
+  later, the check waits for Reagent's next flush and calls f again.
+
+  Without re-frame or other async state, a function that calls done right
+  away reverts once Reagent's own queues (reactions, renders) are empty:
+
+  ```cljs
+  (r/set-input-settled-fn! (fn [done] (done)))
+  ```
+
+  Use that only if every controlled input's state is updated synchronously
+  in :on-change (reset!/swap! on ratoms or cursors). With re-frame, call
+  reagent.re-frame/install! instead: with (fn [done] (done)), re-frame's
+  dispatch looks like a rejected change, and inputs lose keys like they did
+  with Reagent 2.0.1 and before.
+
+  Updates f doesn't know about (e.g. the input's value stored from a
+  setTimeout or an IO callback) are reverted too early, losing keys. The
+  check runs for every controlled input, so this also hits inputs that use
+  reject-change! or transform-change!. Without f (the default, or nil)
+  changes are never reverted."
+  [f]
+  (input/set-settled-fn! f))
+
 (defn partial
   "Works just like clojure.core/partial, but the result can be compared with ="
   [f & args]

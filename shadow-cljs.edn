@@ -31,6 +31,13 @@
               :output-to "target/shadow-cljs-prerender/main.js"}}
  :dependencies [[doo "0.1.11"]
                 [funcool/promesa "11.0.678"]
+                ;; reagent.re-frame (provided dependency for apps) and its
+                ;; tests. Uses this repo's Reagent.
+                [re-frame "1.4.7" :exclusions [reagent org.clojure/clojure org.clojure/clojurescript]]
+                ;; Real re-com input-text on the e2e page
+                ;; (test/reagenttest/e2e/inputs.cljs).
+                [re-com "2.29.6" :exclusions [reagent org.clojure/clojure org.clojure/clojurescript]]
+                [com.andrewmcveigh/cljs-time "0.5.2"] ; re-com needs it (provided scope)
                 ;; Site: render doc/*.md and docstrings at compile time
                 [org.commonmark/commonmark "0.24.0"]
                 [org.commonmark/commonmark-ext-gfm-tables "0.24.0"]

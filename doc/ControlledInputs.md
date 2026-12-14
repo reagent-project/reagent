@@ -111,6 +111,51 @@ keeping the state unchanged. The warning never changes the input. State that
 is updated very slowly, or a value kept on purpose (e.g. `"1."` while the
 state holds the number `1`), can trigger it too.
 
+## Existing apps: reverting rejected changes
+
+Apps and libraries written for Reagent 2.0.1 or before may reject a change
+by keeping the state unchanged, e.g. validation in a re-frame event handler, or
+re-com's `input-text` with `:validation-regex`. To have Reagent revert such
+changes again, install a settled function (experimental). Reagent then puts
+the rendered value back into the input once all pending state updates have
+landed, instead of after a fixed delay, so a lagging update isn't mistaken
+for a rejected change. The rejected text is visible until then, usually a
+frame.
+
+With re-frame, call `reagent.re-frame/install!` once at startup. It reverts
+once re-frame's event queue is idle. Reagent doesn't depend on re-frame:
+require the namespace only in an app that has re-frame.
+
+```clojure
+(ns app.main
+  (:require [reagent.re-frame]))
+
+(defn init []
+  (reagent.re-frame/install!)
+  ...)
+```
+
+Without re-frame, if every controlled input's state is updated synchronously
+in `:on-change` (`reset!` or `swap!` on a ratom or cursor):
+
+```clojure
+(r/set-input-settled-fn! (fn [done] (done)))
+```
+
+Don't use that in a re-frame app: a `dispatch` would look like a rejected
+change.
+
+The settled function applies to every controlled input in the app. Updating
+the state with `reset!`/`swap!` or with re-frame `dispatch` works. With
+`dispatch`, rejecting or transforming the value in `:on-change` (with
+`r/reject-change!` or `r/transform-change!`) so that it matches the value the
+event handler stores works best. Don't store an input's value from a
+`setTimeout` or an IO callback (e.g. the response to a request), or from
+re-frame effects that do that (`:dispatch-later`, HTTP effects): the settled
+function can't see such pending updates, so the input is reverted before the
+update lands and keys are lost, also in inputs that use `r/reject-change!` or
+`r/transform-change!`.
+
 ## Known issues
 
 - If `:on-change` transforms the value (e.g. upper-cases it) and updates the

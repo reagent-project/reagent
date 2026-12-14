@@ -550,6 +550,7 @@
         (recur)))))
 
 (set! batch/ratom-flush flush!)
+(set! batch/ratom-queued? (fn [] (some? rea-queue)))
 
 (defn make-reaction
   "Creates a Reaction from a function.

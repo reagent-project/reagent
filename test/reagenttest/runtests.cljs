@@ -8,6 +8,7 @@
             [reagenttest.testwrap]
             [reagenttest.testhooks]
             [reagenttest.testinput]
+            [reagenttest.testinputsettled]
             [reagenttest.testcompiler]
             [reagent.impl.template-test]
             [reagent.impl.util-test]
@@ -107,7 +108,8 @@
   (filter-vars! [(ns-publics 'reagenttest.testreagent)
                  (ns-publics 'reagenttest.testwrap)
                  (ns-publics 'reagenttest.testhooks)
-                 (ns-publics 'reagenttest.testinput)]
+                 (ns-publics 'reagenttest.testinput)
+                 (ns-publics 'reagenttest.testinputsettled)]
                 (fn [var] (not (:dom (meta var))))))
 
 ;; Macro which sets *main-cli-fn*

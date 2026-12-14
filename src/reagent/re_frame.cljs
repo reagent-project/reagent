@@ -1,0 +1,81 @@
+(ns reagent.re-frame
+  "Experimental. Reverts controlled inputs whose :on-change rejects a change
+  by keeping the state unchanged, in re-frame apps written for the revert
+  Reagent 2.0.1 and before did (e.g. validation in a re-frame event handler, or
+  re-com's :validation-regex).
+
+  Call (install!) once at startup. Requiring this namespace does nothing by
+  itself. Reagent doesn't depend on re-frame: the app provides it.
+
+  See reagent.core/set-input-settled-fn! and \"Controlled inputs\" in the
+  docs for what this changes, and for the updates it can't see."
+  (:require [re-frame.core :as rf]
+            [re-frame.router :as router]
+            [reagent.core :as r]))
+
+;; Reads re-frame's router state: the mutable fields of the EventQueue
+;; deftype. re-frame has no public API for whether its queue is idle.
+
+(defonce ^:private waiting #js [])
+
+(defonce ^:private poll-timer nil)
+
+(defn- queue-idle?
+  "No events queued or being processed."
+  []
+  (let [q router/event-queue]
+    (and (keyword-identical? :idle (.-fsm-state q))
+         (empty? (.-queue q)))))
+
+(defn- run-waiting! []
+  (let [fs (.splice waiting 0)]
+    (dotimes [i (alength fs)]
+      ((aget fs i)))))
+
+(defn- on-event
+  "Post-event callback, called after each processed event with the events
+  still queued. With none left the run ends and the queue becomes idle
+  (events dispatched by the handlers are in the queue)."
+  [_event queue]
+  (when (and (pos? (.-length waiting))
+             (empty? queue))
+    (run-waiting!)))
+
+(defn- poll!
+  "Fallback for runs that end without a post-event callback: when a handler
+  throws, re-frame purges the queue and goes idle without calling them."
+  []
+  (set! poll-timer nil)
+  (when (pos? (.-length waiting))
+    (if (queue-idle?)
+      (run-waiting!)
+      (set! poll-timer (js/setTimeout poll! 50)))))
+
+(defn settled
+  "The function for reagent.core/set-input-settled-fn!: calls done once
+  re-frame's event queue is idle, right away if it is now."
+  [done]
+  (if (queue-idle?)
+    (done)
+    (do (.push waiting done)
+        (when (nil? poll-timer)
+          (set! poll-timer (js/setTimeout poll! 50))))))
+
+(defn install!
+  "Experimental. Revert controlled inputs whose :on-change keeps the state
+  unchanged, once re-frame's event queue and Reagent's render queue are
+  idle. Installs settled with reagent.core/set-input-settled-fn! and a
+  re-frame post-event callback. Global: affects every controlled input."
+  []
+  (rf/add-post-event-callback ::settled on-event)
+  (r/set-input-settled-fn! settled))
+
+(defn uninstall!
+  "Undo install!."
+  []
+  (r/set-input-settled-fn! nil)
+  (rf/remove-post-event-callback ::settled)
+  (when (some? poll-timer)
+    (js/clearTimeout poll-timer)
+    (set! poll-timer nil))
+  (.splice waiting 0))

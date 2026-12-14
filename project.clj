@@ -3,7 +3,9 @@
   :license {:name "MIT"}
   :description "A simple ClojureScript interface to React"
 
-  :dependencies []
+  ;; Only for reagent.re-frame, which apps using re-frame require themselves.
+  :dependencies [[re-frame "1.4.7" :scope "provided"
+                  :exclusions [reagent org.clojure/clojure org.clojure/clojurescript]]]
 
   :plugins [[lein-cljsbuild "1.1.8"]
             [lein-doo "0.1.11"]
@@ -29,6 +31,9 @@
                                   [doo "0.1.11"]
                                   [cljsjs/prop-types "15.8.1-0"]
                                   [funcool/promesa "11.0.678"]
+                                  ;; Tests: real re-com input-text with the re-frame settled hook.
+                                  [re-com "2.29.6" :exclusions [reagent org.clojure/clojure org.clojure/clojurescript]]
+                                  [com.andrewmcveigh/cljs-time "0.5.2"]
 
                                   [cljsjs/react "18.3.1-1"]
                                   [cljsjs/react-dom "18.3.1-1"]

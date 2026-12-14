@@ -5,8 +5,11 @@
   texts are for trying the inputs by hand; the specs don't read them."
   (:require ["react" :as react]
             [clojure.string :as str]
+            [re-com.input-text :as re-com]
+            [re-frame.core :as rf]
             [reagent.core :as r]
-            [reagent.dom.client :as rdomc]))
+            [reagent.dom.client :as rdomc]
+            [reagent.re-frame :as settled]))
 
 (defonce state (r/atom {}))
 
@@ -85,6 +88,150 @@
      (when known-issue
        [:div {:style {:margin-left 160 :font-size "0.85em" :color "#a40"}}
         [:strong "Known issue: "] known-issue])]))
+
+;;; Inputs with re-frame state. With ?settled in the URL, the page calls
+;;; reagent.re-frame/install!, which installs the settled hook.
+;;;
+;;; The scenarios that reject or transform in the event handler, or in
+;;; re-com's way (not updating the rendered state), show what old apps do.
+;;; They are not the recommended way: reject or transform in :on-change with
+;;; r/reject-change! / r/transform-change! (as reject-change-async and
+;;; upper-transform-change-async do), which works with async state, without
+;;; the hook and without losing keys.
+
+(def settled?
+  (and (exists? js/location)
+       (.has (js/URLSearchParams. (.-search js/location)) "settled")))
+
+(rf/reg-sub ::value (fn [db [_ id]] (get-in db [::values id] "")))
+
+(defn- busy! [ms]
+  (let [end (+ (js/performance.now) ms)]
+    (while (< (js/performance.now) end))))
+
+(rf/reg-event-fx
+ ::set
+ ;; Handlers take busy-ms each and the db is updated after hops more trips
+ ;; through the event queue: a busy queue. Values with digits are rejected
+ ;; by leaving the db unchanged if reject-digits?.
+ ;; With upper?, the handler stores the value upper-cased (a transform in
+ ;; the event handler).
+ (fn [{:keys [db]} [_ id v {:keys [hops busy-ms reject-digits? upper?] :as opts}]]
+   (when busy-ms (busy! busy-ms))
+   (cond
+     (pos? (or hops 0))
+     {:fx [[:dispatch [::set id v (assoc opts :hops (dec hops))]]]}
+     (and reject-digits? (re-find #"[0-9]" v)) {}
+     :else {:db (assoc-in db [::values id] (if upper? (str/upper-case v) v))})))
+
+(def ^:private not-recommended
+  (str " Not recommended: reject or transform in on-change with "
+       "r/reject-change! / r/transform-change! instead."))
+
+(defn rf-input [{:keys [id opts note known-issue]}]
+  (let [v @(rf/subscribe [::value id])]
+    [:div {:style {:margin "12px 0"}}
+     [:label {:for id :style {:display "inline-block" :width 160}} id]
+     [:input {:id id
+              :data-testid id
+              :type "text"
+              :value v
+              :on-change #(rf/dispatch [::set id (.. % -target -value) opts])}]
+     [:pre {:data-testid (str id "-state") :style {:display "inline" :margin-left 8}}
+      v]
+     [:div {:style {:margin-left 160 :font-size "0.85em" :color "#555"}}
+      note]
+     (when known-issue
+       [:div {:style {:margin-left 160 :font-size "0.85em" :color "#a40"}}
+        [:strong "Known issue: "] known-issue])]))
+
+(defn re-com-input
+  "re-com's input-text (re-com 2.29.6) with :model from a re-frame
+  subscription, :on-change dispatching. re-com renders an internal ratom: a
+  change that fails :validation-regex doesn't update it."
+  [{:keys [id opts re-com-args note known-issue]}]
+  (let [v @(rf/subscribe [::value id])]
+    [:div {:style {:margin "12px 0"}}
+     [:label {:for id :style {:display "inline-block" :width 160}} id]
+     [:div {:style {:display "inline-block" :width 200}}
+      (into [re-com/input-text
+             :model v
+             :on-change #(rf/dispatch [::set id % opts])
+             :attr {:id id :data-testid id}]
+            cat
+            re-com-args)]
+     [:pre {:data-testid (str id "-state") :style {:display "inline" :margin-left 8}}
+      v]
+     [:div {:style {:margin-left 160 :font-size "0.85em" :color "#555"}}
+      note]
+     (when known-issue
+       [:div {:style {:margin-left 160 :font-size "0.85em" :color "#a40"}}
+        [:strong "Known issue: "] known-issue])]))
+
+(def re-com-scenarios
+  [{:id "re-com-regex"
+    :re-com-args {:validation-regex #"^[^0-9]*$" :change-on-blur? false}
+    :note (str "re-com input-text, :validation-regex (no digits), "
+               ":change-on-blur? false. With ?settled a digit is removed; "
+               "without, it stays."
+               not-recommended)}
+   {:id "re-com-regex-busy"
+    :re-com-args {:validation-regex #"^[^0-9]*$" :change-on-blur? false}
+    :opts {:hops 3 :busy-ms 4}
+    :note (str "re-com-regex with the busy queue of rf-busy." not-recommended)}
+   {:id "re-com-regex-blur"
+    :re-com-args {:validation-regex #"^[^0-9]*$"}
+    :note (str "re-com-regex with the default :change-on-blur? true: the "
+               "model is updated on blur or Enter."
+               not-recommended)}
+   {:id "re-com-upper" :opts {:upper? true}
+    :re-com-args {:change-on-blur? false}
+    :note (str "re-com input-text, the re-frame event handler upper-cases "
+               "the value."
+               not-recommended)}
+   {:id "re-com-on-alter"
+    :re-com-args {:on-alter str/upper-case :change-on-blur? false}
+    :note (str "re-com input-text with :on-alter upper-casing: re-com writes "
+               "the input during on-change, like r/transform-change!.")}
+   {:id "re-com-reject-handler" :opts {:reject-digits? true}
+    :re-com-args {:change-on-blur? false}
+    :note (str "re-com input-text without :validation-regex, the re-frame "
+               "event handler rejects values with digits."
+               not-recommended)}])
+
+(def rf-scenarios
+  [{:id "rf-reject" :opts {:reject-digits? true}
+    :note (str "re-frame event handler rejects values with digits, leaving "
+               "the db unchanged. With ?settled the digit is removed once "
+               "the event queue is idle; without, it stays."
+               not-recommended)}
+   {:id "rf-busy" :opts {:hops 3 :busy-ms 4}
+    :note (str "re-frame, each change takes 4 events of 4 ms each: a busy "
+               "queue. Type fast: no keys are lost, also with ?settled.")}
+   {:id "rf-reject-busy" :opts {:hops 3 :busy-ms 4 :reject-digits? true}
+    :note (str "rf-reject with the busy queue of rf-busy." not-recommended)}
+   {:id "rf-upper" :opts {:upper? true}
+    :note (str "re-frame event handler upper-cases the value (a transform "
+               "in the handler, not in on-change)."
+               not-recommended)
+    :known-issue (str "fast typing loses keys, with or without ?settled: the "
+                      "upper-cased value from the handler isn't a value "
+                      "on-change reported, so it is written over keys typed "
+                      "since (matrix row 11).")}
+   {:id "rf-upper-reject" :opts {:upper? true :reject-digits? true}
+    :note (str "re-frame event handler upper-cases the value and rejects "
+               "values with digits, leaving the db unchanged."
+               not-recommended)
+    :known-issue (str "fast typing loses keys, with or without ?settled: the "
+                      "upper-cased value from the handler isn't a value "
+                      "on-change reported, so it is written over keys typed "
+                      "since (matrix row 11).")}
+   {:id "rf-upper-reject-busy" :opts {:hops 3 :busy-ms 4 :upper? true :reject-digits? true}
+    :note (str "rf-upper-reject with the busy queue of rf-busy." not-recommended)
+    :known-issue (str "fast typing loses keys, with or without ?settled: the "
+                      "upper-cased value from the handler isn't a value "
+                      "on-change reported, so it is written over keys typed "
+                      "since (matrix row 11).")}])
 
 (def mid-text
   "Type some text, move the cursor left with the arrow keys and type more: ")
@@ -198,9 +345,23 @@
    try; known issues are expected to fail (the e2e specs mark them with
    test.fail)."]
    (for [s scenarios]
-     ^{:key (:id s)} [controlled-input s])])
+     ^{:key (:id s)} [controlled-input s])
+   [:h2 "re-frame"]
+   [:p (if settled?
+         "Settled hook installed (?settled): changes that on-change or an event
+         handler rejects by keeping the state unchanged are reverted once
+         re-frame's queue is idle. Updates the hook doesn't know about (the
+         setTimeout of the *-async scenarios above) can be reverted too early."
+         "No settled hook. Add ?settled to the URL to install it.")]
+   (for [s rf-scenarios]
+     ^{:key (:id s)} [rf-input s])
+   [:h2 "re-com input-text"]
+   (for [s re-com-scenarios]
+     ^{:key (:id s)} [re-com-input s])])
 
 (defonce root (delay (rdomc/create-root (js/document.getElementById "app"))))
 
 (defn ^:export init! []
+  (when settled?
+    (settled/install!))
   (rdomc/render @root [page]))

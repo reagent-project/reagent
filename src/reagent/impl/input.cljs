@@ -146,6 +146,81 @@
                    (= rendered-value committed-value))
       (input-component-set-value this))))
 
+;;; Settled hook (experimental)
+;;
+;; Opt-in revert of changes that :on-change rejects by keeping the state
+;; unchanged, for apps written for the old revert (e.g. re-com's
+;; :validation-regex, re-frame event handlers that validate). Reagent can't
+;; tell a rejected change from state that is updated later, so it only
+;; reverts once the app says its pending state updates have landed: the app
+;; (or a library like re-frame) installs a function with
+;; reagent.core/set-input-settled-fn!. Reagent calls (f done), and f calls
+;; done once the app's queued updates have been applied. If f calls done
+;; right away (synchronously), nothing is pending.
+;;
+;; After a change, the check waits for a flush that leaves Reagent's queues
+;; empty (reactions and renders of the updates so far are done), then asks f.
+;; If f calls done right away, Reagent's queues and the app's are both empty
+;; now, so the rendered value is final: the check writes it if the input shows
+;; something else. If f calls done later, the same holds if Reagent has
+;; nothing queued at that moment (the updates changed nothing it renders, as
+;; for a rejected change); otherwise the check starts over: the app's updates
+;; queued more reactions and renders. So the revert happens at a moment
+;; when everything the app reported is applied, never while an update the app
+;; knows about is pending. Updates the app doesn't report (e.g. a setTimeout
+;; in :on-change) can still be reverted too early, like the old revert.
+;;
+;; One check per input is in flight at a time. A newer change doesn't need a
+;; check of its own: the check ends at a moment when all changes so far are
+;; settled.
+
+(defonce ^:private settled-fn nil)
+
+(defn set-settled-fn! [f]
+  (set! settled-fn f))
+
+(defn- revert-if-diverged
+  "Write the rendered value if the input shows something else. Changes
+  rejected or transformed with reject-change! or transform-change! already
+  match it."
+  [^clj this]
+  (when (.-cljsInputLive this)
+    (set! (.-cljsPendingValues this) nil)
+    (input-component-set-value this)))
+
+(declare check-settled)
+
+(defn- ask-settled [^clj this]
+  (if (or (nil? settled-fn) (not (.-cljsInputLive this)))
+    (set! (.-cljsSettleCheck this) false)
+    ;; JS object: done may be called synchronously (settled now) or later
+    ;; (start over), and only once.
+    (let [state #js {:sync true :called false}]
+      (settled-fn (fn done []
+                    (when-not (.-called state)
+                      (set! (.-called state) true)
+                      (when-not (.-sync state)
+                        ;; Settled now. If Reagent has nothing queued (the
+                        ;; updates changed nothing it renders, e.g. a
+                        ;; rejected change), the rendered value is final;
+                        ;; otherwise flush and ask again.
+                        (if (batch/idle?)
+                          (do (set! (.-cljsSettleCheck this) false)
+                              (revert-if-diverged this))
+                          (check-settled this))))))
+      (set! (.-sync state) false)
+      (when (.-called state)
+        (set! (.-cljsSettleCheck this) false)
+        (revert-if-diverged this)))))
+
+(defn- check-settled [^clj this]
+  (batch/do-when-idle #(ask-settled this)))
+
+(defn- schedule-settled-check [^clj this]
+  (when-not (.-cljsSettleCheck this)
+    (set! (.-cljsSettleCheck this) true)
+    (check-settled this)))
+
 (defn input-handle-change [^clj this on-change e]
   ;; The DOM is the truth while the user types: the typed value is only
   ;; replaced when the input renders a new value that on-change didn't report.
@@ -195,7 +270,9 @@
             ;; jump, so it is moved too (documented).
             (when (and (some? cursor)
                        (== (count nv) (.-selectionStart node) (.-selectionEnd node)))
-              (set-cursor-from-end! node nv (- (count v) cursor)))))))))
+              (set-cursor-from-end! node nv (- (count v) cursor))))
+          (when (some? settled-fn)
+            (schedule-settled-check this)))))))
 
 (defn- change-node
   "The input node of the change on-change is handling, if e is its event.
@@ -245,6 +322,9 @@
           (when (and (.-cljsInputLive this)
                      (some? node)
                      (not (.-cljsDivergedWarned this))
+                     ;; With a settled hook, a check that will revert the
+                     ;; text is still waiting for the app's updates.
+                     (not (.-cljsSettleCheck this))
                      (not (identical? node (get-true-active-element)))
                      (not= (.-value node) (str (.-cljsRenderedValue this))))
             (set! (.-cljsDivergedWarned this) true)
