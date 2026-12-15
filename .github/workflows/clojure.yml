@@ -80,14 +80,36 @@ jobs:
         with:
           node-version-file: 'package.json'
 
+      # Cache entries are immutable and the first job to finish saves the
+      # entry for its key, so jobs sharing a key must fetch the same deps
+      # (#705). One key per build tool, picked from the env's test.sh:
+      # lein (project.clj plugins and :dev deps), clojure CLI (deps.edn
+      # :dev alias, bundle envs) and shadow-cljs (shadow-cljs.edn).
+      - name: Select m2 cache
+        id: m2
+        env:
+          TEST_SCRIPT: test-environments/${{ matrix.env }}/test.sh
+        run: |
+          if grep -q '^lein ' "$TEST_SCRIPT"; then
+            group=lein
+          elif grep -q '^clojure ' "$TEST_SCRIPT"; then
+            group=cli
+          elif grep -q '^npx shadow-cljs ' "$TEST_SCRIPT"; then
+            group=shadow
+          else
+            echo "::error::Unknown build tool in $TEST_SCRIPT"
+            exit 1
+          fi
+          echo "group=$group" >> "$GITHUB_OUTPUT"
+
       # setup-java cache only looks at pom.xml for the key
       - name: Cache m2
         uses: actions/cache@v6
         with:
           path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
+          key: ${{ runner.os }}-m2-${{ steps.m2.outputs.group }}-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
           restore-keys: |
-            ${{ runner.os }}-m2-
+            ${{ runner.os }}-m2-${{ steps.m2.outputs.group }}-
 
       - name: Install node deps
         run: npm ci
@@ -112,15 +134,14 @@ jobs:
         with:
           node-version-file: 'package.json'
 
-      # Own key: this job only fetches the shadow-cljs deps, so saving under
-      # the test jobs' key could leave their cache without the lein deps.
+      # Fetches the same deps as the shadow-cljs test envs: share their key.
       - name: Cache m2
         uses: actions/cache@v6
         with:
           path: ~/.m2
-          key: ${{ runner.os }}-m2-e2e-${{ hashFiles('shadow-cljs.edn', 'deps.edn') }}
+          key: ${{ runner.os }}-m2-shadow-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
           restore-keys: |
-            ${{ runner.os }}-m2-e2e-
+            ${{ runner.os }}-m2-shadow-
 
       - name: Install node deps
         run: npm ci
@@ -169,14 +190,22 @@ jobs:
         with:
           node-version-file: 'package.json'
 
-      # setup-java cache only looks at pom.xml for the key
-      - name: Cache m2
-        uses: actions/cache@v6
+      # Restore only, the test jobs save these. The site build uses both
+      # shadow-cljs and lein (codox): restore both into ~/.m2.
+      - name: Restore m2 (shadow-cljs)
+        uses: actions/cache/restore@v6
         with:
           path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
+          key: ${{ runner.os }}-m2-shadow-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
           restore-keys: |
-            ${{ runner.os }}-m2-
+            ${{ runner.os }}-m2-shadow-
+      - name: Restore m2 (lein)
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.m2
+          key: ${{ runner.os }}-m2-lein-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
+          restore-keys: |
+            ${{ runner.os }}-m2-lein-
 
       - name: Install node deps
         run: npm ci
@@ -208,14 +237,14 @@ jobs:
           lein: 2.12.0
           cli: 1.12.8.1686
 
-      # setup-java cache only looks at pom.xml for the key
-      - name: Cache m2
-        uses: actions/cache@v6
+      # Restore only, the lein test jobs save this (docs use lein codox).
+      - name: Restore m2 (lein)
+        uses: actions/cache/restore@v6
         with:
           path: ~/.m2
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
+          key: ${{ runner.os }}-m2-lein-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
           restore-keys: |
-            ${{ runner.os }}-m2-
+            ${{ runner.os }}-m2-lein-
 
       - name: Build docs
         run: ./build-docs.sh
