@@ -50,6 +50,13 @@ better explains how
 `:>` or `adapt-react-class` convert the properties to JS objects,
 and shows how to use Cljs values with context.
 
+Ratoms dereferenced inside the `Consumer` child function are not tracked: React
+calls the function outside the reactive context of the component that created
+it, so it doesn't re-render when they change. Deref them in the component's
+render function, render a Reagent component from the function (e.g.
+`(r/as-element [my-component v])`), or use the `useContext` hook below. See
+[Derefs in render props](ManagingState.md#derefs-in-render-props-functions-react-calls-later).
+
 Alternatively you can use the [static contextType property](https://reactjs.org/docs/context.html#classcontexttype)
 
 ```cljs
