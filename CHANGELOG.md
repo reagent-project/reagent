@@ -20,29 +20,16 @@
   run nested inside the first). A reaction is no longer notified of a change
   it has already seen: one that it derefs itself, or one from before its run
   started. [#696](https://github.com/reagent-project/reagent/issues/696)
-- Fix controlled inputs losing keys when `:on-change` updates the state on a
-  later tick, e.g. with re-frame `dispatch`: a render with state that lags
-  behind newer typed text no longer overwrites it. This also fixes IME
-  composition (e.g. Korean) with such inputs. The check that restores the
-  value when `:on-change` keeps it unchanged now runs after a `setTimeout`, so
-  the reverted text can stay visible a bit longer. Tests that type into an
-  input and check the reverted value right after `r/flush` need to wait for a
-  `setTimeout` first. A render that doesn't change the value (e.g. a parent
-  re-rendering while the user types) is ignored too while the state lags
-  behind.
 - Document that ratom derefs inside render props (e.g. a Context `Consumer`
   child function) are not tracked, and how to work around it.
   [#371](https://github.com/reagent-project/reagent/issues/371)
-  [#676](https://github.com/reagent-project/reagent/issues/676)
 - Fix controlled inputs in React StrictMode (development builds): after
   StrictMode's simulated unmount and remount, the first change that
-  `:on-change` rejected wasn't reverted, and the first render with state that
-  lagged behind the typed text could lose keys.
+  `:on-change` rejected wasn't reverted.
   [#688](https://github.com/reagent-project/reagent/issues/688)
 - Fix controlled inputs with a `:value` that isn't a string (e.g. a parsed
-  number): the value is compared with the typed text as a string. With
-  state updated on a later tick they lost keystrokes, and with sync state
-  each keystroke wrote the same text to the node again. A new value written
+  number): the value is compared with the typed text as a string. Each
+  keystroke wrote the same text to the node again. A new value written
   to a focused text input now keeps the cursor's distance from the end, like
   with a string value (it moved to the end).
 - Fix the cursor and the last character of a controlled text input being cut

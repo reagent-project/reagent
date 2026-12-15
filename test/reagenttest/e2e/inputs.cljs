@@ -113,32 +113,37 @@
                "(ni hao → 你好): no doubled or leftover letters.")}
    {:id "ime-async" :async? true
     :note (str "on-change updates the state on a later tick, like re-frame "
-               "dispatch. Type with an IME: no doubled or leftover letters.")}
+               "dispatch. Type with an IME.")
+    :known-issue (str "letters are doubled or left over: renders with the "
+                      "lagging state are written into the input (#676).")}
    {:id "text-async" :async? true
     :note (str "on-change updates the state on a later tick, like re-frame "
-               "dispatch. Type fast: no keys are lost.")}
+               "dispatch. Type fast.")
+    :known-issue (str "keys are lost: renders with the lagging state are "
+                      "written into the input (#676).")}
    {:id "text-async-rerender" :async? true :rerender? true
     :note (str "on-change updates the state on a later tick, and the input "
                "re-renders on every frame while focused, with the state "
-               "that lags behind. Type fast: no keys are lost.")}
+               "that lags behind. Type fast.")
+    :known-issue (str "keys are lost: renders with the lagging state are "
+                      "written into the input (#676).")}
    {:id "textarea-async-rerender" :tag :textarea :async? true
     :rerender? true
-    :note "Same as text-async-rerender, with a textarea."}
+    :note "Same as text-async-rerender, with a textarea."
+    :known-issue "keys are lost (#676)."}
    {:id "reject-sync" :accept? #(not (re-find #"[0-9]" %))
     :note "on-change rejects values with digits: a typed digit disappears."
     :known-issue (str "keys typed very quickly after a digit (tens of "
                       "milliseconds) can be lost when the digit is removed.")}
    {:id "reject-async" :async? true :accept? #(not (re-find #"[0-9]" %))
-    :note (str "Same as reject-sync, with the state updated on a later tick. "
-               "The digit disappears after a short delay.")
+    :note "Same as reject-sync, with the state updated on a later tick."
     :known-issue (str "keys typed very quickly after a digit can be lost when "
                       "the digit is removed.")}
    {:id "upper-async" :async? true :transform str/upper-case
     :note (str "on-change upper-cases the value on a later tick. " mid-text
                "the cursor stays after the new text.")
-    :known-issue (str "very fast typing loses keys: Reagent can't tell a "
-                      "lagging upper-cased value from a new value set by the "
-                      "app.")}
+    :known-issue (str "fast typing loses keys: renders with the lagging state "
+                      "are written into the input (#676).")}
    {:id "js-text-sync" :tag (js-text-field "input")
     :note (str "The <input> is rendered by a JS component (like a component "
                "library), so Reagent's workaround isn't applied. " mid-text
