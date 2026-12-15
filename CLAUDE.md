@@ -44,8 +44,11 @@ runtime" if no browser has the page open. Warnings about missing
 npx shadow-cljs compile test && npx karma start test-environments/shadow-cljs-prod/karma.conf.js --single-run
 ```
 
-~30s cold; faster if the shadow server is already running. Runs all ~200 tests
-in ChromeHeadless.
+~30s cold; faster if the shadow server is already running. Runs all ~260 tests
+in ChromeHeadless. The `:test` build has `:warnings-as-errors`, so any compiler
+warning (e.g. `:infer-warning` for interop on an unhinted local) fails it, as
+in CI. The `:client` dev build only prints warnings in the watch output
+(`:ignore-warnings` hides them from the browser HUD).
 
 ### Controlled input e2e (Playwright, Chromium)
 

@@ -204,7 +204,7 @@
     (cond
       (some? r) (-deref r)
       (nil? *ratom-context*) (f)
-      :else (let [r (make-reaction f)
+      :else (let [^Reaction r (make-reaction f)
                   _ (set! (.-on-dispose r)
                           (fn [x]
                             ;; Removes the cache entry only if it's still this
