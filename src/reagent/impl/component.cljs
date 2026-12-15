@@ -513,20 +513,35 @@
              (warn "Exception thrown while comparing argv's in shouldComponentUpdate: " old-argv " " new-argv " " e)
              false)))))
 
+;; functional-render-fn caches the function component under a key of its
+;; own: with the class compiler, the same fn can be used both as [f ...]
+;; (cached by as-class under the compiler id) and [:f> f ...].
+;; The key strings are kept per compiler id, so that the hot path doesn't
+;; build a new string on each call.
+(def ^:private functional-cache-keys #js {})
+
+(defn- functional-cache-key [compiler]
+  (let [id (p/get-id compiler)]
+    (or (gobj/get functional-cache-keys id)
+        (let [k (str "fn-" id)]
+          (gobj/set functional-cache-keys id k)
+          k))))
+
 (defn functional-render-fn
   "Create copy of functional-render with displayName set to name of the
   original Reagent component."
   [compiler tag]
   ;; TODO: Could be disabled for optimized builds?
   ;; Or not currently - the memo wrap is required.
-  (or (cached-react-class compiler tag)
-      (let [f (fn [jsprops] (functional-render compiler jsprops))
-            display-name (util/fun-name tag)
-            _ (set! (.-displayName f) display-name)
-            _ (js/Object.defineProperty f "name" #js {:value display-name :writable false})
-            f (react/memo f functional-render-memo-fn)]
-        (cache-react-class compiler tag f)
-        f)))
+  (let [cache-key (functional-cache-key compiler)]
+    (or (gobj/get tag cache-key)
+        (let [f (fn [jsprops] (functional-render compiler jsprops))
+              display-name (util/fun-name tag)
+              _ (set! (.-displayName f) display-name)
+              _ (js/Object.defineProperty f "name" #js {:value display-name :writable false})
+              f (react/memo f functional-render-memo-fn)]
+          (gobj/set tag cache-key f)
+          f))))
 
 (defn functional-reactify-component
   "Create a React function component for `tag`, for use from React code.
