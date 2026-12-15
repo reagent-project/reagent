@@ -430,6 +430,14 @@ components follow the same pattern:
   starts again from its initial value. If the component re-renders while
   hidden (e.g. its parameters change), each render evaluates the bindings and
   runs `finally` right away, like a render outside a reactive context.
+
+  This is intended: the bindings and `finally` are one lifetime, like the
+  setup and cleanup of a React effect. Reagent can't know if a hidden
+  component will ever be shown again, so the cleanup has to run when it is
+  hidden, and then the values it cleaned up can't be used again. This also
+  applies to a `with-let` without `finally`: reactions in the bindings (e.g.
+  `reaction`, `track` or a re-frame subscription) are disposed when nothing
+  watches them, which runs their `:on-dispose` cleanup.
 - `:component-will-unmount` runs when hidden and `:component-did-mount` when
   shown again, like React class components.
 
