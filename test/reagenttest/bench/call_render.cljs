@@ -12,7 +12,8 @@
   - :call-render: call-render itself on the Hiccup vector from index 1, as
     the class compiler calls it
   - :call-render-fn: call-render on the argument subvec from index 0, as the
-    function component compiler calls it
+    function component compiler called it before it kept the whole Hiccup
+    vector (#717); now it calls it like :call-render
   - :old-apply: .apply on (.slice (into-array v) 1), the class compiler's
     fallback before call-render
   - :core-apply: cljs.core/apply on the argument subvec, the function

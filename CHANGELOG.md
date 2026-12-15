@@ -70,6 +70,10 @@ separately.
 - Faster render fn calls, mostly with the function components compiler
   (4–10x per call). [#281](https://github.com/reagent-project/reagent/issues/281)
   [#715](https://github.com/reagent-project/reagent/pull/715)
+- Faster function components with the function components compiler: the
+  element no longer copies the arguments to a subvec of the Hiccup vector
+  (re-rendering about 20–30% faster in a benchmark).
+  [#717](https://github.com/reagent-project/reagent/issues/717)
 
 ### Documentation
 

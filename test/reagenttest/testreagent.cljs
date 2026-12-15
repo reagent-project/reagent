@@ -287,7 +287,7 @@
         (is (= expected (as-string (into [variadic] args))))
         (when-some [f (fixed n)]
           (is (= expected (as-string (into [f] args))))
-          ;; Function component: argv is a subvec starting from index 2
+          ;; Function component: arguments start from index 2 of argv
           (is (= expected (as-string (into [:f> f] args)))))
         (is (= expected (as-string (into [form-2] args))))))))
 
