@@ -197,6 +197,21 @@
         (r/flush)
         (is (= [0 10 11] @log))
         (dispose r)))
+    (testing "reset! on a writable reaction whose on-set resets its source"
+      ;; on-set resets a, which marks b dirty; b's rerun in the flush gives
+      ;; its current value and doesn't notify, so r only sees the change
+      ;; through -reset!'s notify.
+      (let [a (rv/atom 0)
+            b (rv/make-reaction #(+ 5 @a)
+                                :on-set (fn [_ newv] (reset! a (- newv 5))))
+            seen (atom [])
+            r (run! (swap! seen conj @b))]
+        (is (= [5] @seen))
+        (reset! b 20)
+        (r/flush)
+        (is (= 20 @b))
+        (is (= 20 (last @seen)) "r sees b's new value")
+        (dispose r)))
     (testing "-notify-watches on a ratom"
       (let [a (rv/atom 0)
             n (atom 0)
