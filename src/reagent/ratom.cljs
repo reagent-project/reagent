@@ -132,14 +132,8 @@
 
 (defprotocol IReactiveAtom)
 
-(defn- init-ratom
-  "Sets changedAt (see clock) when the RAtom is created, so all RAtoms have
-  the same shape."
-  [^clj a]
-  (set! (.-changedAt a) 0)
-  a)
-
-(deftype RAtom [^:mutable state meta validator ^:mutable watches]
+(deftype RAtom [^:mutable state meta validator ^:mutable watches
+                ^:mutable changedAt]
   IAtom
   IReactiveAtom
 
@@ -158,7 +152,7 @@
     (let [old-value state]
       (set! state new-value)
       (when-not (nil? watches)
-        (set! (.-changedAt a) (tick!))
+        (set! changedAt (tick!))
         (notify-w a old-value new-value))
       new-value))
 
@@ -169,7 +163,7 @@
   (-swap! [a f x y more] (-reset! a (apply f state x y more)))
 
   IWithMeta
-  (-with-meta [_ new-meta] (init-ratom (RAtom. state new-meta validator watches)))
+  (-with-meta [_ new-meta] (RAtom. state new-meta validator watches changedAt))
 
   IMeta
   (-meta [_] meta)
@@ -187,8 +181,8 @@
 
 (defn atom
   "Like clojure.core/atom, except that it keeps track of derefs."
-  ([x] (init-ratom (->RAtom x nil nil nil)))
-  ([x & {:keys [meta validator]}] (init-ratom (->RAtom x meta validator nil))))
+  ([x] (->RAtom x nil nil nil 0))
+  ([x & {:keys [meta validator]}] (->RAtom x meta validator nil 0)))
 
 ;;; track
 
