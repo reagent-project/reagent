@@ -266,6 +266,49 @@
     (is (= "<div class=\"foo\">inner</div>"
            (as-string [my-div {:type :fooish :content "inner"}])))))
 
+(u/deftest component-argument-counts []
+  ;; Calls with up to 6 arguments are unrolled, more go through .apply
+  (let [variadic (fn [& args]
+                   [:div (string/join "," args)])
+        fixed-fns (fn []
+                    {0 (fn [] [:div ""])
+                     1 (fn [a] [:div (str a)])
+                     2 (fn [a b] [:div (str a "," b)])
+                     5 (fn [a b c d e] [:div (string/join "," [a b c d e])])
+                     6 (fn [a b c d e f] [:div (string/join "," [a b c d e f])])
+                     7 (fn [a b c d e f g] [:div (string/join "," [a b c d e f g])])
+                     8 (fn [a b c d e f g h] [:div (string/join "," [a b c d e f g h])])})
+        fixed (fixed-fns)
+        ;; Separate fns for :f>: with the class compiler, a fn used both as
+        ;; [f] and [:f> f] gets the class cached for [f] (same cache key,
+        ;; https://github.com/reagent-project/reagent/issues/718)
+        fixed-f> (fixed-fns)
+        form-2 (fn [& _]
+                 (fn [& args]
+                   [:div (string/join "," args)]))]
+    (doseq [n (range 9)
+            :let [args (range n)
+                  expected (str "<div>" (string/join "," args) "</div>")]]
+      (testing (str n " arguments")
+        (is (= expected (as-string (into [variadic] args))))
+        (when-some [f (fixed n)]
+          (is (= expected (as-string (into [f] args)))))
+        (when-some [f (fixed-f> n)]
+          ;; Function component: argv is a subvec starting from index 2
+          (is (= expected (as-string (into [:f> f] args)))))
+        (is (= expected (as-string (into [form-2] args))))))))
+
+(u/deftest ^:dom render-this-is-current-component
+  (let [this-ok (atom nil)
+        comp (fn [a b c d e f g]
+               (this-as this
+                 (reset! this-ok (= this (r/current-component))))
+               [:div a b c d e f g])]
+    (u/async
+      (u/with-render [div [comp 1 2 3 4 5 6 7]]
+        (is (= "1234567" (.-textContent div)))
+        (is (true? @this-ok))))))
+
 (u/deftest symbol-string-tag []
   (is (= "<div>foobar</div>" (as-string ['div "foobar"])))
   (is (= "<div>foobar</div>" (as-string ["div" "foobar"])))
