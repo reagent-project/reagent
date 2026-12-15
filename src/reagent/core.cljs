@@ -236,7 +236,10 @@
   depends on changes, and will only trigger updates of components when
   its result changes.
 
-  track is lazy, i.e the function is only evaluated on deref."
+  track is lazy, i.e the function is only evaluated on deref.
+
+  The result can't be watched with add-watch. To watch the value, use
+  track! instead."
   [f & args]
   {:pre [(ifn? f)]}
   (ratom/make-track f args))
@@ -244,7 +247,13 @@
 (defn track!
   "An eager version of track. The function passed is called
   immediately, and continues to be called when needed, until stopped
-  with dispose!."
+  with dispose!.
+
+  Returns a reaction that can be dereferenced and watched with
+  add-watch. Watches are called when Reagent processes queued updates
+  (on the next animation frame, or on flush), not synchronously.
+  Components using `@(track f args)` with the same function and
+  arguments share the computation with it: f runs once per change."
   [f & args]
   {:pre [(ifn? f)]}
   (ratom/make-track! f args))

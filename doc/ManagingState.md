@@ -324,6 +324,28 @@ For example, given this function:
 
 you could use `(defonce logger (r/track! log-app-state))` to monitor changes to app-state. `log-app-state` would continue to run until you stop it, using `(r/dispose! logger)`.
 
+### Watching a tracked value
+
+The value returned by `track` can't be watched with `add-watch`: it is only a description of the function call, and its value is computed and kept up to date only while something reactive dereferences it. To watch a tracked value outside components, use `track!`. It returns a reaction that can be watched:
+
+```clojure
+(defn total [] (reduce + (vals @app-state)))
+
+(defonce total-watcher (r/track! total))
+
+(add-watch total-watcher :log
+           (fn [_ _ old new] (js/console.log "total:" old "->" new)))
+
+;; Components can still use the same value:
+(defn total-view []
+  [:div "Total: " @(r/track total)])
+
+;; When done:
+(r/dispose! total-watcher)
+```
+
+`track!` and `@(r/track total)` in components share the same cached computation, so `total` runs only once per change. Watches are called when Reagent processes queued updates (on the next animation frame, or on `r/flush`), so several changes before that are seen as one.
+
 ## Caveats of reactive derefs
 
 Components, reactions and tracks find their dependencies by recording which
