@@ -79,6 +79,20 @@ and options, press Run; results show median/min/mean and ± margin of error.
 "Save as baseline" (localStorage) lets a later build show the difference:
 save, rebuild with the change, reload, run again.
 
+Headless (agents): `npm run bench:build`, then `npm run bench:run -- '<opts
+json>'` runs the last build in Playwright Chromium with GC between iterations
+and prints a table. Options are those of `reagenttest.bench.page/run` (e.g.
+`'{"groups":["table"],"iterations":30}'`); `--json` prints JSON, `--save FILE`
+writes the results, `--baseline FILE` compares to saved ones.
+
+Several checkouts share the machine, so benchmark runs and builds take turns
+through a machine-wide lock (`bench/lock.sh`, `/tmp/reagent-bench.lock`,
+`REAGENT_BENCH_LOCK` overrides; "Waiting for another benchmark build or
+run…"). The npm scripts take it. Never run a benchmark or bench build without
+it: no bare `node bench/run.mjs` or `shadow-cljs release bench`, and no Playwright
+driver of your own; prefix such commands with `bench/lock.sh`. Needs `flock`
+(util-linux); without it nothing is locked.
+
 Scenarios live in `test/reagenttest/bench/`: `mount.cljs` (table of
 cursor-derefing components, class and fn compiler; plain reactions
 create/dispose and with changing deps), `as_element.cljs` and `diff.cljs`

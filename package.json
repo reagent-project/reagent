@@ -4,7 +4,9 @@
   "scripts": {
     "start": "lein figwheel client-npm",
     "test:e2e": "shadow-cljs release e2e && playwright test",
-    "bench": "shadow-cljs release bench && node bench/server.mjs",
+    "bench": "bench/lock.sh shadow-cljs release bench && node bench/server.mjs",
+    "bench:build": "bench/lock.sh shadow-cljs release bench",
+    "bench:run": "bench/lock.sh node bench/run.mjs",
     "e2e:page": "shadow-cljs release e2e && node e2e/server.mjs"
   },
   "packageManager": "npm@^11",
