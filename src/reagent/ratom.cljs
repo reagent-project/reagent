@@ -96,6 +96,11 @@
     (set! (.-watches this) (check-watches w (dissoc w key)))
     (set! (.-watchesArr this) nil)))
 
+;; RAtom and Reaction set changedAt (tick!) before calling this, see clock.
+;; It isn't set here because RCursor and Wrapper also notify through this, and
+;; reactions never watch them (their -deref doesn't register them with
+;; notify-deref-watcher!; a cursor's inner Reaction is registered instead), so
+;; nothing reads changedAt on them.
 (defn- notify-w
   ([this old new] (notify-w this old new nil))
   ([^clj this old new skip]
