@@ -395,3 +395,63 @@ causes the `js/setTimeout` to be called twice, making the timer run double speed
 If you want to follow React best-practices you can enable StrictMode in your
 application but you then need to be careful to see you trigger such
 side-effects using `useEffect` hook or similar methods.
+
+## [Activity](https://react.dev/reference/react/Activity)
+
+(React 19.2+)
+
+`<Activity mode="hidden">` hides its children but keeps their state, and
+shows them again with `mode="visible"`:
+
+```cljs
+(defn tabs []
+  (let [tab (r/atom :a)]
+    (fn []
+      [:div
+       [:button {:on-click #(reset! tab :a)} "A"]
+       [:button {:on-click #(reset! tab :b)} "B"]
+       [:> react/Activity {:mode (if (= :a @tab) "visible" "hidden")}
+        [tab-a]]
+       [:> react/Activity {:mode (if (= :b @tab) "visible" "hidden")}
+        [tab-b]]])))
+```
+
+React runs the effect cleanups of hidden components, as if they were
+unmounted, and runs the effects again when they are shown. Reagent
+components follow the same pattern:
+
+- A hidden component doesn't watch ratoms, so ratom changes don't re-render
+  it. When it is shown again, it re-renders with the current ratom values.
+- Component state is kept: form-2 setup and `r/create-class`
+  `:get-initial-state` don't run again, so ratoms created there (and
+  `r/state`, `useState`) keep their values.
+- `with-let` values are not kept. `finally` runs when hidden, and the
+  bindings are evaluated again when shown, so a ratom created in the bindings
+  starts again from its initial value. If the component re-renders while
+  hidden (e.g. its parameters change), each render evaluates the bindings and
+  runs `finally` right away, like a render outside a reactive context.
+- `:component-will-unmount` runs when hidden and `:component-did-mount` when
+  shown again, like React class components.
+
+For local state that should survive hiding, create the ratom in a form-2
+component instead of `with-let`:
+
+```cljs
+;; open? keeps its value when the Activity is hidden and shown again.
+(defn panel []
+  (let [open? (r/atom false)]
+    (fn []
+      [:div
+       [:button {:on-click #(swap! open? not)} "Toggle"]
+       (when @open? [:p "Details"])])))
+
+;; open? is back to false after the Activity is hidden and shown again.
+(defn panel-with-let []
+  (r/with-let [open? (r/atom false)]
+    [:div
+     [:button {:on-click #(swap! open? not)} "Toggle"]
+     (when @open? [:p "Details"])]))
+```
+
+In Reagent 2.0.1 and older, components stopped updating from ratom changes
+after their `Activity` was hidden and shown again.

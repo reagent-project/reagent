@@ -1718,6 +1718,105 @@
         (is (= {} (.-watches ^clj numbers)))
         (is (= runs (rv/running)))))))
 
+(defn activity-test [compiler]
+  ;; <Activity mode="hidden"> runs unmount cleanup, which disposes the render
+  ;; ratom, but keeps the component and mounts it again when shown.
+  (let [a (r/atom 0)
+        tick (r/atom 0)
+        mode (r/atom "visible")
+        show? (r/atom true)
+        child (fn [t] [:span "a" @a " t" t])
+        parent (fn []
+                 (when @show?
+                   [:> react/Activity {:mode @mode} [child @tick]]))
+        runs (rv/running)]
+    (u/async
+      (u/with-render [div [parent]]
+        {:compiler compiler}
+        (is (= "a0 t0" (.-textContent div)))
+
+        (u/act (reset! mode "hidden"))
+        (u/act (swap! a inc))
+        (u/act (reset! mode "visible"))
+        (is (= "a1 t0" (.-textContent div))
+            "ratom change while hidden is rendered when shown")
+
+        (u/act (swap! a inc))
+        (is (= "a2 t0" (.-textContent div))
+            "updates from ratoms after being shown again")
+
+        (u/act (reset! mode "hidden"))
+        (u/act (swap! tick inc))
+        (u/act (reset! mode "visible"))
+        (is (= "a2 t1" (.-textContent div)) "re-rendered while hidden")
+        (u/act (swap! a inc))
+        (is (= "a3 t1" (.-textContent div))
+            "updates from ratoms after re-rendered while hidden")
+
+        (u/act (reset! mode "hidden"))
+        (u/act (swap! tick inc))
+        (u/act (reset! show? false))
+        (is (= {} (.-watches ^clj a))
+            "removed while hidden doesn't leave watches"))
+
+      (testing "after unmount ratom watches are cleaned"
+        (is (= runs (rv/running)))))))
+
+(defn activity-with-let-test [compiler]
+  ;; Hiding disposes the render ratom, which runs with-let finally, like
+  ;; React runs effect cleanup. Showing again runs with-let bindings again.
+  ;; Form-2 setup runs only once, as the component instance is kept.
+  (let [a (r/atom 0)
+        tick (r/atom 0)
+        mode (r/atom "visible")
+        log (atom [])
+        child (fn [_]
+                (swap! log conj :setup)
+                (fn [t]
+                  (r/with-let [_ (swap! log conj :init)]
+                    [:span "a" @a " t" t]
+                    (finally (swap! log conj :finally)))))
+        parent (fn [] [:> react/Activity {:mode @mode} [child @tick]])]
+    (u/async
+      (u/with-render [div [parent]]
+        {:compiler compiler}
+        (is (= [:setup :init] @log))
+        (u/act (reset! mode "hidden"))
+        (is (= [:setup :init :finally] @log) "hiding runs finally")
+        (u/act (reset! mode "visible"))
+        (is (= [:setup :init :finally :init] @log)
+            "showing runs with-let bindings again, form-2 setup isn't")
+        (u/act (swap! a inc))
+        (is (= "a1 t0" (.-textContent div)))
+        (is (= [:setup :init :finally :init] @log))
+
+        (u/act (reset! mode "hidden"))
+        (reset! log [])
+        (u/act (swap! tick inc))
+        (is (= [:init :finally] @log)
+            "re-render while hidden runs bindings and finally right away")
+        (u/act (reset! mode "visible"))
+        (is (= [:init :finally :init] @log))
+        (is (= "a1 t1" (.-textContent div)))))))
+
+;; Activity is in React 19.2+.
+
+(deftest ^:dom class-activity
+  (when (some? react/Activity)
+    (activity-test u/class-compiler)))
+
+(deftest ^:dom functional-activity
+  (when (some? react/Activity)
+    (activity-test u/fn-compiler)))
+
+(deftest ^:dom class-activity-with-let
+  (when (some? react/Activity)
+    (activity-with-let-test u/class-compiler)))
+
+(deftest ^:dom functional-activity-with-let
+  (when (some? react/Activity)
+    (activity-with-let-test u/fn-compiler)))
+
 (deftest ^:dom functional-strict-transitive
   (let [cnt (r/atom 2)
         numbers (reaction (vec (range @cnt)))
