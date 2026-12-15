@@ -104,6 +104,26 @@ tab in the foreground with DevTools closed, and start Chrome with
 `--js-flags=--expose-gc` to run GC between iterations.
 `reagenttest.bench.page.run(opts)` runs it from the console or a script.
 
+To see where the time goes, `npm run bench:profile` builds it with `--debug`
+(pseudo-names and a source map) and runs `bench/profile.mjs`: headless
+Chromium, CDP sampling profiler around `run(opts)`. The build and the run
+hold the benchmark lock together. It saves `target/bench/profile.cpuprofile`
+(DevTools > Performance can load it) and prints self time per function and
+the hottest lines, mapped back to the CLJS sources. `--focus REGEX` adds
+inclusive time, callers and callees of the matching functions (names are
+mangled: `wrap_render`, `core\$apply\$`). The sampling slows the run down
+and skews the timings it prints: compare timings from runs without it. Run
+opts go last as JSON:
+
+```bash
+npm run bench:profile -- --focus wrap_render '{"groups":["table"],"warmup":3,"iterations":10}'
+```
+
+To profile the last build again without rebuilding, use `bench/lock.sh node
+bench/profile.mjs ...`; `node bench/profile.mjs --profile FILE` only
+re-analyzes a saved profile and needs no lock. The `--debug` build stays in
+`target/bench` (`bench:run` then runs it; same optimizations).
+
 ### All environments (CI-equivalent, slow)
 
 `./run-tests.sh` runs every `test-environments/*/test.sh` (lein/cljsbuild with npm
