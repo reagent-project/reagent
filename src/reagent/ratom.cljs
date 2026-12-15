@@ -526,6 +526,9 @@
   IDeref
   (-deref [this]
     (when-some [e caught]
+      ;; Still a dependency of the derefer, which may catch the error and
+      ;; must re-run when this reaction recovers.
+      (notify-deref-watcher! this)
       (throw e))
     (let [non-reactive (nil? *ratom-context*)]
       (when non-reactive
