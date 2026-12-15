@@ -6,7 +6,8 @@
   "Bind variables as with let, except that when used in a component
   the bindings are only evaluated once. Also takes an optional finally
   clause at the end, that is executed when the component is
-  destroyed."
+  unmounted. If the same component is mounted again, the bindings are
+  evaluated again."
   [bindings & body]
   `(ra/with-let ~bindings ~@body))
 
