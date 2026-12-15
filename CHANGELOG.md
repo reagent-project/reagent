@@ -33,6 +33,11 @@
 
 ### Controlled inputs
 
+There are new tests to catch problems with controlled inputs in e2e browser
+tests. These fixes don't yet fix all the dropped input problems, as the
+bigger fix for those will require a breaking change. It will be released
+separately.
+
 - Fix the first rejected change not being reverted after React StrictMode's
   remount. [#688](https://github.com/reagent-project/reagent/issues/688)
 - Fix a non-string `:value` (e.g. a number) rewriting the input on every
