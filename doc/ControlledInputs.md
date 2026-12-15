@@ -23,9 +23,9 @@ typed, say so in `:on-change`:
 - [`r/transform-change!`](#transforming-a-change) shows a transformed value
   instead, e.g. upper-cased.
 
-## Upgrading from 2.0.1
+## Upgrading from Reagent 2
 
-Reagent 2.0.1 and before put the rendered `:value` back into the input a
+Reagent 2 put the rendered `:value` back into the input a
 moment after a change that `:on-change` didn't store. When the state was
 updated later (e.g. re-frame `dispatch` with a busy event queue), that lost
 keystrokes ([#676](https://github.com/reagent-project/reagent/issues/676)), so it
@@ -159,7 +159,7 @@ A controlled input (name) shows "1x2" but its :value is "12". ...
 ```
 
 That usually means `:on-change` rejects or transforms a change by keeping
-the state unchanged; see [Upgrading from 2.0.1](#upgrading-from-201). The
+the state unchanged; see [Upgrading from Reagent 2](#upgrading-from-reagent-2). The
 warning never changes the input. It can miss inputs: it only checks after the
 input loses focus, and not if the input is unmounted first (e.g. a form that
 is closed on submit). State that is updated more than a second after the

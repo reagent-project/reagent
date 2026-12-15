@@ -230,7 +230,7 @@ test.describe('re-render with lagging state (#676)', () => {
 
 // #676 (comment): the state lags by more than a setTimeout and a frame (e.g.
 // a busy re-frame queue). A check for a rejected change, which restored the
-// rendered value after a render (2.0.x; later also after a setTimeout), wrote
+// rendered value after a render (Reagent 2; an unreleased version also after a setTimeout), wrote
 // the lagging value back.
 // https://github.com/reagent-project/reagent/issues/676#issuecomment-6951981693
 test.describe('slow async state (#676)', () => {
