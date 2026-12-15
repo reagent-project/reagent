@@ -95,12 +95,15 @@ driver of your own; prefix such commands with `bench/lock.sh`. Needs `flock`
 
 Scenarios live in `test/reagenttest/bench/`: `mount.cljs` (table of
 cursor-derefing components, class and fn compiler; plain reactions
-create/dispose and with changing deps), `as_element.cljs` and `diff.cljs`
-(the dep diff alone, indexOf vs Sets, to check `linear-diff-max` in
-`ratom.cljs`); the page is `page.cljs`. Unmount time
-includes Reagent's reaction disposal, which happens in a microtask after React
-unmounts. Run-to-run noise is several percent: use enough iterations, keep the
-tab in the foreground with DevTools closed, and start Chrome with
+create/dispose and with changing deps), `args.cljs` (components with 1–8
+arguments, mount and re-render; `.apply` is used from 7), `call_render.cljs`
+(the render fn call alone: unrolled `.call` vs `.apply`, to check the cutoff
+in `component/call-render`; these two aren't selected by default),
+`as_element.cljs` and `diff.cljs` (the dep diff alone, indexOf vs Sets, to
+check `linear-diff-max` in `ratom.cljs`); the page is `page.cljs`. Unmount
+time includes Reagent's reaction disposal, which happens in a microtask after
+React unmounts. Run-to-run noise is several percent: use enough iterations,
+keep the tab in the foreground with DevTools closed, and start Chrome with
 `--js-flags=--expose-gc` to run GC between iterations.
 `reagenttest.bench.page.run(opts)` runs it from the console or a script.
 
