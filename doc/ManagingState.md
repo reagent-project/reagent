@@ -346,6 +346,76 @@ The value returned by `track` can't be watched with `add-watch`: it is only a de
 
 `track!` and `@(r/track total)` in components share the same cached computation, so `total` runs only once per change. Watches are called when Reagent processes queued updates (on the next animation frame, or on `r/flush`), so several changes before that are seen as one.
 
+## Asynchronous data
+
+Reactions and tracks compute their value synchronously, from the atoms they
+dereference, when they run. There is no way for a reaction to provide its
+value later, e.g. when a `fetch` resolves. Instead, start the asynchronous
+work somewhere else, and store the result in an atom that reactions and
+components read. Keep the loading and error states in the same atom, so the
+UI can show them.
+
+### re-frame
+
+For application state, [re-frame](https://day8.github.io/re-frame/) is the
+usual answer: an event handler (`reg-event-fx`) starts the request with an
+effect, e.g. `:http-xhrio` from
+[re-frame-http-fx](https://github.com/day8/re-frame-http-fx), and the success
+and failure events store the result, or the error, in `app-db`. Components
+read it through subscriptions. Route changes can dispatch the event that
+loads the data for the new route.
+
+### With plain Reagent atoms
+
+Without re-frame, `track!` can start the request whenever its inputs change:
+
+```clojure
+(defonce user-id (r/atom 1))
+(defonce user (r/atom {:status :loading}))
+
+(defn load-user! [id]
+  (swap! user assoc :status :loading)
+  (-> (js/fetch (str "/api/users/" id))
+      (.then #(.json %))
+      (.then (fn [data]
+               ;; Ignore the response if user-id changed while loading
+               (when (= id @user-id)
+                 (reset! user {:status :ok :value data}))))
+      (.catch (fn [e]
+                (when (= id @user-id)
+                  (reset! user {:status :error :error e}))))))
+
+;; Calls load-user! now, and again whenever user-id changes,
+;; until stopped with (r/dispose! user-loader).
+(defonce user-loader (r/track! #(load-user! @user-id)))
+
+(defn user-view []
+  (let [{:keys [status value error]} @user]
+    (case status
+      :loading [:p "Loading..."]
+      :error [:p "Failed: " (str error)]
+      :ok [:p (.-name value)])))
+```
+
+Only the dereferences that happen while the `track!` function runs are
+recorded: `@user-id` in `load-user!` before the request starts makes the
+loader depend on `user-id`, while the `@user-id` in the callbacks runs later
+and only reads the current value. That check drops responses that arrive
+after `user-id` has already changed. To also cancel the earlier request, pass
+an `AbortController` signal to `fetch`.
+
+Use `track!`, which runs eagerly, rather than starting the request in a
+`reaction` or `track`: those are lazy, and dereferencing one outside a
+component or another reaction can run the function, and start the request,
+again.
+
+### In components
+
+For data that belongs to a single component, use React: an effect hook
+(`useEffect`) in a [function component](ReactFeatures.md#function-components)
+that starts the request and stores the result in a local ratom or state hook,
+or, in React 19, `React.use` with [Suspense](ReactFeatures.md#suspense).
+
 ## Caveats of reactive derefs
 
 Components, reactions and tracks find their dependencies by recording which
