@@ -180,6 +180,53 @@
     (dispose r1)
     (is (= runs (running)))))
 
+(deftest notify-paths-reach-watchers-that-ran-after-earlier-changes
+  ;; Every path that notifies watches has to stamp the change for the
+  ;; already-seen check in _handle-change; a stale stamp would hide the
+  ;; change from watchers that ran after the previous one.
+  (let [runs (running)]
+    (testing "reset! and swap! on a writable reaction"
+      (let [a (rv/atom 0)
+            b (rv/make-reaction #(deref a) :on-set (fn [_ _]))
+            log (atom [])
+            r (run! (swap! log conj @b))]
+        (reset! b 10)
+        (r/flush)
+        (is (= [0 10] @log))
+        (swap! b inc)
+        (r/flush)
+        (is (= [0 10 11] @log))
+        (dispose r)))
+    (testing "-notify-watches on a ratom"
+      (let [a (rv/atom 0)
+            n (atom 0)
+            r (run! @a (swap! n inc))]
+        (-notify-watches a 0 1)
+        (is (= 2 @n))
+        (dispose r)))
+    (testing "-notify-watches on a reaction"
+      (let [a (rv/atom 0)
+            b (reaction @a)
+            n (atom 0)
+            r (run! @b (swap! n inc))]
+        (-notify-watches b 0 1)
+        (is (= 2 @n))
+        (dispose r)))
+    (testing "non-reactive deref of a dirty reaction with watches"
+      ;; A disposed reaction keeps its watches, and a non-reactive deref
+      ;; recomputes it outside a run and notifies them.
+      (let [a (rv/atom 0)
+            b (reaction @a)
+            log (atom [])
+            r (run! (swap! log conj @b))]
+        (dispose b)
+        (reset! a 5)
+        (is (= 5 @b))
+        (r/flush)
+        (is (= [0 5] @log))
+        (dispose r)))
+    (is (= runs (running)))))
+
 (deftest test-from-reflex
   (let [runs (running)]
     (let [!counter (rv/atom 0)

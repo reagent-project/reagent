@@ -13,7 +13,9 @@
 (defonce ^:private generation 0)
 ;; Incremented when a reaction starts running and when a ratom or reaction
 ;; changes. A change older than a reaction's current or last run was already
-;; seen by that run, see Reaction _handle-change.
+;; seen by that run, see Reaction _handle-change. RAtom and Reaction must set
+;; changedAt wherever they notify watches, or a stale changedAt would hide the
+;; change from watchers that ran after it.
 (defonce ^:private clock 0)
 
 (defn- tick! [] (set! clock (inc clock)))
@@ -172,7 +174,9 @@
   (-pr-writer [a w opts] (pr-atom a w opts "RAtom" {:val (-deref a)}))
 
   IWatchable
-  (-notify-watches [this old new] (notify-w this old new))
+  (-notify-watches [this old new]
+    (set! changedAt (tick!))
+    (notify-w this old new))
   (-add-watch [this key f]        (add-w this key f))
   (-remove-watch [this key]       (remove-w this key))
 
@@ -382,7 +386,9 @@
   IReactiveAtom
 
   IWatchable
-  (-notify-watches [this old new] (notify-w this old new))
+  (-notify-watches [this old new]
+    (set! changedAt (tick!))
+    (notify-w this old new))
   (-add-watch [this key f]        (add-w this key f))
   (-remove-watch [this key]
     (let [was-empty (empty? watches)]
@@ -398,6 +404,7 @@
     (let [oldval state]
       (set! state newval)
       (.on-set a oldval newval)
+      (set! changedAt (tick!))
       (notify-w a oldval newval)
       newval))
 
@@ -523,6 +530,7 @@
           (let [oldstate state]
             (set! state (f))
             (when-not (or (nil? watches) (= oldstate state))
+              (set! changedAt (tick!))
               (notify-w this oldstate state))))
         (let [ctx *ratom-context*
               ;; The reaction derefing this one gets the new value from this
