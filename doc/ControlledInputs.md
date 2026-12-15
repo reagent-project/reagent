@@ -22,22 +22,27 @@ after updating the value.
 
 ## Async state updates
 
-`:on-change` can update the state on a later tick, e.g. with re-frame
-`dispatch`. While the state lags behind the typed text, Reagent doesn't write
-the older values back to the input, also when something else re-renders the
-input meanwhile (e.g. its parent). If `:on-change` keeps the value unchanged
-(rejects the change), Reagent restores the rendered value after a short delay,
-so that async state has time to update first.
+If `:on-change` updates the state on a later tick, e.g. with re-frame
+`dispatch`, the state lags behind the typed text until the update arrives.
+Reagent checks the value right after the next render: if the state hasn't
+caught up by then, Reagent takes the change as rejected and writes the
+older value back to the input. Keys typed meanwhile can be lost, and IME
+composition (e.g. Korean) can end up with doubled or leftover letters. A
+re-render with the lagging state (e.g. when the parent re-renders) writes the
+older value too.
+([#676](https://github.com/reagent-project/reagent/issues/676))
+
+Update the state of a controlled input synchronously, e.g. with re-frame
+`dispatch-sync` or by updating a ratom in `:on-change`.
 
 ## Known issues
 
-- If `:on-change` transforms the value (e.g. upper-cases it) and updates the
-  state asynchronously, fast typing can lose keys: Reagent can't tell the
-  transformed value apart from a new value set by the application. Update the
-  state synchronously in this case, e.g. with re-frame `dispatch-sync`.
-- If `:on-change` rejects a change, the rejected text stays visible until the
-  check described above. Keys typed very quickly after it (tens of
-  milliseconds) can be lost when the value is restored.
+- With state updated on a later tick (e.g. re-frame `dispatch`), typed text
+  can be reverted as if it were rejected and keys can be lost, see
+  [Async state updates](#async-state-updates).
+- If `:on-change` rejects a change (keeps the value unchanged), the rendered
+  value is restored on the next render. Keys typed very quickly after it,
+  before that render, can be lost when the value is restored.
 - `email` and `number` inputs don't have the Selection API, so Reagent can't
   restore the cursor when it writes a different value to them. If
   `:on-change` changes the typed value of such an input, the cursor moves to

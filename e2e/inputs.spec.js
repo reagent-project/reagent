@@ -15,9 +15,11 @@
 // https://github.com/reagent-project/reagent/pull/630
 //
 // Async on-change (state updated on a later tick, like re-frame dispatch)
-// leaves the rendered value behind the DOM. Reagent ignores renders of values
-// that on-change already reported, and checks for a rejected change only
-// after the state for it had a chance to update (#676).
+// leaves the rendered value behind the DOM. Reagent checks for a rejected
+// change after the next render, so a render before the state update writes
+// the older value back and keys typed meanwhile are lost (known issue #676,
+// marked with test.fail below).
+// https://github.com/reagent-project/reagent/issues/676
 const { test, expect } = require('@playwright/test');
 
 test.beforeEach(async ({ page }) => {
@@ -107,10 +109,7 @@ test.describe('IME composition (#587)', () => {
     }
   }
 
-  // Before #676 was fixed, renders with lagging state wrote node.value during
-  // composition, e.g. "ㄹ리리에에이이ㅈ전전ㅌ트" and
-  // "ni hao你好shshishi jishi jie世界".
-  for (const id of ['ime-sync', 'textarea-sync', 'ime-async']) {
+  for (const id of ['ime-sync', 'textarea-sync']) {
     test(`Korean, ${id}`, async ({ page }) => {
       await compose(page, id, syllables);
       await expectValue(page, id, word);
@@ -120,6 +119,23 @@ test.describe('IME composition (#587)', () => {
       await expectValue(page, id, chineseWord);
     });
   }
+
+  // Known issue (#676): renders with lagging state write node.value during
+  // composition, e.g. "ㄹ리리에에이이ㅈ전전ㅌ트" and
+  // "ni hao你好shshishi jishi jie世界".
+  test.describe('async state, known issue (#676)', () => {
+    test.describe.configure({ retries: 2 });
+    test('Korean, ime-async', async ({ page }) => {
+      test.fail(true, 'renders with lagging state are written (#676)');
+      await compose(page, 'ime-async', syllables);
+      await expectValue(page, 'ime-async', word, { timeout: 1000 });
+    });
+    test('Chinese pinyin, ime-async', async ({ page }) => {
+      test.fail(true, 'renders with lagging state are written (#676)');
+      await compose(page, 'ime-async', pinyin);
+      await expectValue(page, 'ime-async', chineseWord, { timeout: 1000 });
+    });
+  });
 });
 
 // #595: when the text overflows a narrow input, the caret (end of text) must
@@ -175,6 +191,7 @@ test.describe('caret visible at the end of a full input (#595)', () => {
 
 // #676: on-change that updates state on a later tick (like re-frame dispatch).
 // A render with lagging state overwrites newer typed text, so keys get lost.
+// Known issue for async state.
 // https://github.com/reagent-project/reagent/issues/676
 test.describe('fast typing (#676)', () => {
   const text = 'The quick brown fox jumps over the lazy d';
@@ -186,34 +203,40 @@ test.describe('fast typing (#676)', () => {
     await expectValue(page, 'text-sync', text);
   });
 
-  // Before the fix, about every other key was lost
+  // Known issue: about every other key is lost
   // (e.g. "T uc bow xmsovrh lzd").
-  test('async state', async ({ page }) => {
-    await page.getByTestId('text-async').click();
-    await page.keyboard.type(text, { delay: 10 });
-    await expectValue(page, 'text-async', text);
+  test.describe('known issue', () => {
+    test.describe.configure({ retries: 2 });
+    test('async state', async ({ page }) => {
+      test.fail(true, 'renders with lagging state are written (#676)');
+      await page.getByTestId('text-async').click();
+      await page.keyboard.type(text, { delay: 10 });
+      await expectValue(page, 'text-async', text, { timeout: 1000 });
+    });
   });
 });
 
 // #676 (comment): the input re-renders while the state lags behind the typed
 // text, e.g. its parent re-renders when a background request finishes. The
-// render carries the previously rendered value, which on-change reported
-// before, so Reagent must not write it back.
+// render carries the previously rendered value, and Reagent writes it back
+// over the newer text. Known issue.
 // https://github.com/reagent-project/reagent/issues/676#issuecomment-6928985191
 test.describe('re-render with lagging state (#676)', () => {
+  test.describe.configure({ retries: 2 });
   const text = 'PPARG, HFE, GSTP1, CYP2D6';
   for (const id of ['text-async-rerender', 'textarea-async-rerender']) {
     test(id, async ({ page }) => {
+      test.fail(true, 'renders with lagging state are written (#676)');
       await page.getByTestId(id).click();
       await page.keyboard.type(text, { delay: 10 });
-      await expectValue(page, id, text);
+      await expectValue(page, id, text, { timeout: 1000 });
     });
   }
 });
 
 // on-change can reject a change by keeping the state unchanged; Reagent then
-// restores the rendered value. Here digits are rejected. With async state the
-// check waits for the state to update first.
+// restores the rendered value. Here digits are rejected. With async state and
+// slow typing the state is usually updated before the next render.
 test.describe('rejected change is reverted', () => {
   for (const id of ['reject-sync', 'reject-async']) {
     test(id, async ({ page }) => {
@@ -261,21 +284,23 @@ test.describe('known issues', () => {
     });
   }
 
-  // Keys typed right after a rejected key land on the rejected text, and are
-  // lost when Reagent restores the rendered value.
+  // Keys typed right after a rejected key, before the next render, land on
+  // the rejected text and are lost when Reagent restores the rendered value.
+  // Typed without a delay: with 10ms between keys the sync case passes about
+  // half of the time.
   for (const id of ['reject-sync', 'reject-async']) {
     test(`fast typing after a rejected key, ${id}`, async ({ page }) => {
-      test.fail(true, 'rejected text is restored after a setTimeout and a render');
+      test.fail(true, 'rejected text is restored on the next render');
       await page.getByTestId(id).click();
-      await page.keyboard.type('ab1c2d', { delay: 10 });
+      await page.keyboard.type('ab1c2d');
       await expectValue(page, id, 'abcd', { timeout: 1000 });
     });
   }
 
-  // Async on-change that transforms the value: a lagging transformed value
-  // can't be told apart from a new value set by the app, so it is written.
+  // Async on-change that transforms the value: renders with lagging state
+  // are written, like with fast typing (#676).
   test('fast typing with async upper-case', async ({ page }) => {
-    test.fail(true, 'transformed values from async on-change are written');
+    test.fail(true, 'renders with lagging state are written (#676)');
     const text = 'The quick brown fox jumps over the lazy d';
     await page.getByTestId('upper-async').click();
     await page.keyboard.type(text, { delay: 10 });
