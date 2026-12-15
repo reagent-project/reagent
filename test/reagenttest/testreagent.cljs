@@ -678,6 +678,48 @@
         (u/act (r/force-update (:c3 @comps)))
         (is (= 1 @spy))))))
 
+;; A Track isn't watchable, track! is the way to watch one (#510). The
+;; track! result shares the cached reaction with equal tracks in components.
+(u/deftest ^:dom test-watch-track!-shared-with-components
+  (let [runs (rv/running)
+        state (r/atom 1)
+        calls (atom 0)
+        doubled (fn []
+                  (swap! calls inc)
+                  (* 2 @state))
+        seen (atom [])
+        watched (r/track! doubled)
+        _ (add-watch watched ::log (fn [_ _ old new]
+                                     (swap! seen conj [old new])))
+        c (fn []
+            [:div (str "value " @(r/track doubled))])]
+    (is (= 1 @calls))
+    (u/async
+      (u/with-render [div [c]]
+        (is (= "value 2" (.-innerText div)))
+        (is (= 1 @calls) "component uses the reaction created by track!")
+
+        (u/act (reset! state 2))
+        (is (= "value 4" (.-innerText div)))
+        (is (= 2 @calls) "one run for both the component and track!")
+        ;; No [nil 2]: track! computed 2 before the watch was added, and
+        ;; watches are only called for later changes, as with Clojure atoms.
+        (is (= [[2 4]] @seen)))
+
+      (testing "track! keeps running after the component is unmounted"
+        (reset! state 3)
+        (r/flush)
+        (is (= 3 @calls))
+        (is (= [[2 4] [4 6]] @seen)))
+
+      (testing "dispose! stops it"
+        (remove-watch watched ::log)
+        (r/dispose! watched)
+        (reset! state 4)
+        (r/flush)
+        (is (= 3 @calls))
+        (is (= runs (rv/running)))))))
+
 ;; Class component only
 (deftest ^:dom test-component-path
   (let [a (atom nil)
