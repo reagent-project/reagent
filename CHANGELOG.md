@@ -4,79 +4,74 @@
 
 **[compare](https://github.com/reagent-project/reagent/compare/v2.0.1...master)**
 
-- Faster mounting and unmounting of components and reactions: a reaction's
-  first run and its disposal no longer build sets of the atoms it derefs.
-  About 20–30% faster in a benchmark mounting and unmounting a 1000x10 table
-  of components that deref cursors.
-- Faster re-runs of reactions and components whose derefed atoms change
-  between runs (e.g. conditional derefs): the old and new atoms are compared
-  by searching the arrays (or, for many atoms, with JS `Set`s) instead of
-  with persistent sets. 2.5–12x faster in the `reactions-update` benchmark
-  in Chromium and Firefox.
-- Faster render fn calls with the function component compiler: the render
-  fn is called directly with the arguments for up to 6 arguments instead of
-  with `cljs.core/apply`, which walked a seq of the arguments. About 4–10x
-  faster per call in a benchmark (e.g. 0.55 µs to 0.06 µs with 4
-  arguments). Re-rendering components that do little besides being called
-  is 6–12% faster in the `args` benchmark (10,000 components with 1–8
-  arguments). The class compiler also calls render fns with 5 or 6 arguments
-  directly, and with 7 or more builds one array of the arguments instead of
-  two. Render fns now see the component as `this` with both compilers (with
-  the function component compiler it was the fn itself).
-  [#281](https://github.com/reagent-project/reagent/issues/281)
-- Fix `with-let` not recognizing a `(finally ...)` clause that another macro
-  generated (a seq, not a list): it was compiled as part of the body.
+### Bug fixes
+
 - Fix `run!` and other `:auto-run true` reactions running twice for one
-  change when they deref both an atom and a reaction of that atom (the second
-  run nested inside the first). A reaction is no longer notified of a change
-  it has already seen: one that it derefs itself, or one from before its run
-  started. [#696](https://github.com/reagent-project/reagent/issues/696)
-- Document that ratom derefs inside render props (e.g. a Context `Consumer`
-  child function) are not tracked, and how to work around it.
-  [#371](https://github.com/reagent-project/reagent/issues/371)
-- Fix controlled inputs in React StrictMode (development builds): after
-  StrictMode's simulated unmount and remount, the first change that
-  `:on-change` rejected wasn't reverted.
-  [#688](https://github.com/reagent-project/reagent/issues/688)
-- Fix controlled inputs with a `:value` that isn't a string (e.g. a parsed
-  number): the value is compared with the typed text as a string. Each
-  keystroke wrote the same text to the node again. A new value written
-  to a focused text input now keeps the cursor's distance from the end, like
-  with a string value (it moved to the end).
-- Fix the cursor and the last character of a controlled text input being cut
-  off in Chrome when `:on-change` changes the value (e.g. upper-cases it) of
-  a text that overflows the input: Reagent now scrolls to the end when the
-  cursor is at the end.
-  [#595](https://github.com/reagent-project/reagent/issues/595)
-- Tests are now running against React 19.3
-  [#654](https://github.com/reagent-project/reagent/pull/654)
-- `class-names` and `merge-props` now flatten nested collections in class
-  values: `(r/class-names [:a [:b nil [:c]]])` returns `"a b c"` and
-  `(r/merge-props {:class :a} {:class [:b [:c]]})` returns `{:class "a b c"}`.
-  Previously a nested collection was converted to a string using `str`, e.g.
-  `"a [:b nil [:c]]"`. `:class` values on HTML elements are normalized the
-  same way.
-  [#601](https://github.com/reagent-project/reagent/issues/601)
-- Fix server rendering (`reagent.dom.server`) with a function components
-  compiler hanging or throwing `TypeError` for form-2 components, e.g. a
-  component returning `r/create-class` result.
-  [#581](https://github.com/reagent-project/reagent/issues/581)
-- Fix `reagent.impl.template/valid-tag?` throwing when called with `nil`
-  (regression in 2.0, affected e.g. re-com)
-  [#655](https://github.com/reagent-project/reagent/issues/655)
-- Fix `reactify-component` with a function components compiler
-  (`{:function-components true}`) returning a class component, which meant
-  React hooks couldn't be used in the component. It now returns a React
-  function component.
+  change when they deref both an atom and a reaction of that atom.
+  [#696](https://github.com/reagent-project/reagent/issues/696)
+- Fix `reactify-component` with the function components compiler: it now
+  returns a function component, so hooks work.
   [#548](https://github.com/reagent-project/reagent/issues/548)
-    - The function component can't be used directly in Hiccup forms
-      (`[react-comp props]`), use `[:> react-comp props]` or the original
-      Reagent component instead. The class component returned with the
-      default compiler still works in Hiccup, but this is an undocumented
-      implementation detail.
-    - Internal `reagent.impl.protocols/Compiler` protocol has a new
-      `reactify-component` method. Custom Compiler implementations need to
-      implement it.
+    - The result is meant for React code. To use it from Reagent, use
+      `[:> comp props]`, not `[comp props]`.
+    - Custom `reagent.impl.protocols/Compiler` implementations need to
+      implement the new `reactify-component` method.
+- Fix nested collections in class values: `(r/class-names [:a [:b [:c]]])`
+  now returns `"a b c"`, and `merge-props` and `:class` on elements flatten
+  them the same way.
+  [#601](https://github.com/reagent-project/reagent/issues/601)
+- Fix server rendering form-2 components with the function components
+  compiler. [#581](https://github.com/reagent-project/reagent/issues/581)
+- Fix `reagent.impl.template/valid-tag?` throwing on `nil` (regression in
+  2.0, affected e.g. re-com).
+  [#655](https://github.com/reagent-project/reagent/issues/655)
+- Fix `with-let` ignoring a `(finally ...)` clause generated by another macro.
+  [#713](https://github.com/reagent-project/reagent/pull/713)
+- Fix render fns getting the fn itself as `this` with the function
+  components compiler: it is now the component, as with the class compiler.
+  [#715](https://github.com/reagent-project/reagent/pull/715)
+
+### Controlled inputs
+
+- Fix the first rejected change not being reverted after React StrictMode's
+  remount. [#688](https://github.com/reagent-project/reagent/issues/688)
+- Fix a non-string `:value` (e.g. a number) rewriting the input on every
+  keystroke and moving the cursor to the end.
+  [#706](https://github.com/reagent-project/reagent/pull/706)
+- Fix the cursor being cut off in Chrome when `:on-change` changes the value
+  of text that overflows the input.
+  [#595](https://github.com/reagent-project/reagent/issues/595)
+- Known issue, as in 2.0.1: inputs whose state updates on a later tick (e.g.
+  re-frame `dispatch`) can lose keys. Update the state synchronously, see
+  [Controlled inputs](./doc/ControlledInputs.md#async-state-updates).
+  [#676](https://github.com/reagent-project/reagent/issues/676)
+
+### Performance
+
+- Faster mounting and unmounting of components that deref atoms (about
+  20–30% in a benchmark). [#699](https://github.com/reagent-project/reagent/pull/699)
+- Faster re-runs of reactions and components whose derefed atoms change
+  between runs, e.g. conditional derefs (2.5–12x in a benchmark).
+  [#699](https://github.com/reagent-project/reagent/pull/699)
+- Faster render fn calls, mostly with the function components compiler
+  (4–10x per call). [#281](https://github.com/reagent-project/reagent/issues/281)
+  [#715](https://github.com/reagent-project/reagent/pull/715)
+
+### Documentation
+
+- Document that derefs inside render props (e.g. a Context `Consumer`
+  child fn) are not tracked.
+  [#371](https://github.com/reagent-project/reagent/issues/371)
+- Document watching a `track` through `track!`.
+  [#510](https://github.com/reagent-project/reagent/issues/510)
+- Document [asynchronous data](./doc/ManagingState.md#asynchronous-data)
+  and [Suspense](./doc/ReactFeatures.md#suspense).
+  [#714](https://github.com/reagent-project/reagent/pull/714)
+
+### Other
+
+- Tests are now running against React 19.3.
+  [#654](https://github.com/reagent-project/reagent/pull/654)
 
 ## 2.0.1 (2025-11-04)
 
