@@ -134,6 +134,52 @@
     (is (empty? (.-watches shift)))
     (is (= runs (running)))))
 
+(deftest auto-run-derefs-atom-and-its-reaction
+  ;; https://github.com/reagent-project/reagent/issues/696
+  (let [runs (running)
+        a (rv/atom 1)
+        b (reaction (* 2 @a))
+        log (atom [])
+        r1 (run! (swap! log conj [@a @b]))]
+    (is (= [[1 2]] @log))
+    (swap! a inc)
+    (is (= [[1 2] [2 4]] @log) "runs once, synchronously")
+    (r/flush)
+    (is (= [[1 2] [2 4]] @log))
+    (testing "dependency derefed first"
+      (let [log2 (atom [])
+            r2 (run! (swap! log2 conj [@b @a]))]
+        (swap! a inc)
+        (r/flush)
+        (is (= [[4 2] [6 3]] @log2))
+        (dispose r2)))
+    (dispose r1)
+    (is (= runs (running)))))
+
+(deftest auto-run-rerun-when-derefed-reaction-changes-during-run
+  ;; A reaction derefed twice in one run that changes in between still
+  ;; triggers another run, so a run sees the changed value.
+  (let [runs (running)
+        a (rv/atom 1)
+        trigger (rv/atom 0)
+        b (reaction (* 2 @a))
+        log (atom [])
+        r1 (run!
+            (let [t @trigger
+                  x @b]
+              (when (and (= t 1) (= x 2))
+                (swap! a inc))
+              (swap! log conj [x @b])))]
+    (is (= [[2 2]] @log))
+    (swap! trigger inc)
+    (r/flush)
+    (is (= 4 @b))
+    ;; The rerun is nested inside the run that changed b, so it's logged
+    ;; before that run's own entry.
+    (is (= [[2 2] [4 4] [2 4]] @log) "a run sees b after the change")
+    (dispose r1)
+    (is (= runs (running)))))
+
 (deftest test-from-reflex
   (let [runs (running)]
     (let [!counter (rv/atom 0)

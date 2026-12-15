@@ -13,6 +13,11 @@
   by searching the arrays (or, for many atoms, with JS `Set`s) instead of
   with persistent sets. 2.5–12x faster in the `reactions-update` benchmark
   in Chromium and Firefox.
+- Fix `run!` and other `:auto-run true` reactions running twice for one
+  change when they deref both an atom and a reaction of that atom (the second
+  run nested inside the first). A reaction is no longer notified of a change
+  it has already seen: one that it derefs itself, or one from before its run
+  started. [#696](https://github.com/reagent-project/reagent/issues/696)
 - Fix controlled inputs losing keys when `:on-change` updates the state on a
   later tick, e.g. with re-frame `dispatch`: a render with state that lags
   behind newer typed text no longer overwrites it. This also fixes IME
