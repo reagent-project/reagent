@@ -10,7 +10,9 @@
   The page UI is a separate React root, idle while a scenario runs."
   (:require [reagent.core :as r]
             [reagent.dom.client :as rdomc]
+            [reagenttest.bench.args :as args]
             [reagenttest.bench.as-element :as as-element]
+            [reagenttest.bench.call-render :as call-render]
             [reagenttest.bench.diff :as diff]
             [reagenttest.bench.mount :as mount]))
 
@@ -67,10 +69,17 @@
   [[:table "Table mount/unmount (class + fn compiler)"]
    [:reactions "Reactions create/dispose (no React)"]
    [:reactions-update "Reactions with changing deps (no React)"]
+   [:args "Component argument count 1-8 (class + fn compiler)"]
+   [:call-render "Render fn call: unrolled vs .apply (no React)"]
    [:as-element "as-element (class, fn, defc)"]
    [:diff "Dep diff: indexOf vs Sets (linear-diff-max)"]])
 
-(defn- scenarios [{:keys [rows cols reactions deps elements]} selected]
+(def default-groups
+  "Groups run by default. Leaves out the ones that only check one decision
+  (the call-render argument cutoff) and take minutes."
+  (disj (set (map first groups)) :args :call-render))
+
+(defn- scenarios [{:keys [rows cols reactions deps elements components calls]} selected]
   (let [container (js/document.getElementById "bench-container")
         fn-compiler (r/create-compiler {:function-components true})
         table-name (str rows "x" cols)]
@@ -97,6 +106,15 @@
         (let [n (quot reactions 30)]
           {:name (str "reactions-update " n "x300, 1 changes")
            :f #(mount/reactions-update-once n 300 1 4)})])
+     (when (selected :args)
+       (for [[compiler-name compiler] [["class" nil] ["fn" fn-compiler]]
+             k args/arg-counts]
+         {:name (str "args-" compiler-name " " components "x" k " args")
+          :f #(args/args-once container compiler components k 10)}))
+     (when (selected :call-render)
+       (for [k call-render/arg-counts]
+         {:name (str "call-render " k " args")
+          :f #(call-render/call-render-once k calls)}))
      (when (selected :as-element)
        [{:name (str "as-element class " elements)
          :f #(as-element/class-once elements)}
@@ -128,7 +146,7 @@
 ;;; State
 
 (def default-opts
-  {:rows 1000 :cols 10 :reactions 20000 :deps 3 :elements 100000
+  {:rows 1000 :cols 10 :reactions 20000 :deps 3 :elements 100000 :components 10000 :calls 200000
    :warmup 5 :iterations 20})
 
 (def baseline-key "reagent-bench-baseline")
@@ -140,7 +158,7 @@
        (catch :default _ nil)))
 
 (defonce state (r/atom {:opts default-opts
-                        :selected (set (map first groups))
+                        :selected default-groups
                         :running? false
                         :results []
                         :error nil
@@ -206,6 +224,8 @@
       [number-input :cols "Table cols"]
       [number-input :reactions "Reactions"]
       [number-input :deps "Deps per reaction"]
+      [number-input :components "Argument count components"]
+      [number-input :calls "Render fn calls"]
       [number-input :elements "as-element count"]
       [number-input :warmup "Warmup rounds"]
       [number-input :iterations "Iterations"]]
@@ -275,13 +295,14 @@
 (defn ^:export run
   "For scripting from the console or Playwright: runs with the given options
   (JS object, missing keys use the defaults; groups: array of
-  \"table\"/\"reactions\"/\"reactions-update\"/\"as-element\"/\"diff\"),
+  \"table\"/\"reactions\"/\"reactions-update\"/\"args\"/\"call-render\"/\"as-element\"/\"diff\",
+  default all but \"args\" and \"call-render\"),
   returns a Promise of the results as JS."
   [js-opts]
   (let [o (js->clj js-opts :keywordize-keys true)
         selected (if-some [g (:groups o)]
                    (set (map keyword g))
-                   (set (map first groups)))]
+                   default-groups)]
     (.then (run-scenarios (merge default-opts (dissoc o :groups)) selected
                           (fn [_]))
            clj->js)))

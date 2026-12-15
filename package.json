@@ -7,6 +7,7 @@
     "bench": "bench/lock.sh shadow-cljs release bench && node bench/server.mjs",
     "bench:build": "bench/lock.sh shadow-cljs release bench",
     "bench:run": "bench/lock.sh node bench/run.mjs",
+    "bench:profile": "bench/lock.sh sh -c 'shadow-cljs release bench --debug && node bench/profile.mjs \"$@\"' bench-profile",
     "e2e:page": "shadow-cljs release e2e && node e2e/server.mjs"
   },
   "packageManager": "npm@^11",

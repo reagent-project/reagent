@@ -13,6 +13,17 @@
   by searching the arrays (or, for many atoms, with JS `Set`s) instead of
   with persistent sets. 2.5–12x faster in the `reactions-update` benchmark
   in Chromium and Firefox.
+- Faster render fn calls with the function component compiler: the render
+  fn is called directly with the arguments for up to 6 arguments instead of
+  with `cljs.core/apply`, which walked a seq of the arguments. About 4–10x
+  faster per call in a benchmark (e.g. 0.55 µs to 0.06 µs with 4
+  arguments). Re-rendering components that do little besides being called
+  is 6–12% faster in the `args` benchmark (10,000 components with 1–8
+  arguments). The class compiler also calls render fns with 5 or 6 arguments
+  directly, and with 7 or more builds one array of the arguments instead of
+  two. Render fns now see the component as `this` with both compilers (with
+  the function component compiler it was the fn itself).
+  [#281](https://github.com/reagent-project/reagent/issues/281)
 - Fix `with-let` not recognizing a `(finally ...)` clause that another macro
   generated (a seq, not a list): it was compiled as part of the body.
 - Fix `run!` and other `:auto-run true` reactions running twice for one

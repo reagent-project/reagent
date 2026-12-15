@@ -64,6 +64,29 @@
 
 ;;; Rendering
 
+(defn call-render
+  "Calls the render fn `f` with `this` set to `c` and the items of `argv`
+  from index `start` on as the arguments. Calls with up to 6 arguments are
+  unrolled, as cljs.core/apply walks a seq of the vector and .apply needs
+  an array of the arguments."
+  [f c argv start]
+  (case (- (count argv) start)
+    0 (.call f c)
+    1 (.call f c (nth argv start))
+    2 (.call f c (nth argv start) (nth argv (+ start 1)))
+    3 (.call f c (nth argv start) (nth argv (+ start 1)) (nth argv (+ start 2)))
+    4 (.call f c (nth argv start) (nth argv (+ start 1)) (nth argv (+ start 2))
+             (nth argv (+ start 3)))
+    5 (.call f c (nth argv start) (nth argv (+ start 1)) (nth argv (+ start 2))
+             (nth argv (+ start 3)) (nth argv (+ start 4)))
+    6 (.call f c (nth argv start) (nth argv (+ start 1)) (nth argv (+ start 2))
+             (nth argv (+ start 3)) (nth argv (+ start 4)) (nth argv (+ start 5)))
+    (let [n (- (count argv) start)
+          args (make-array n)]
+      (dotimes [i n]
+        (aset args i (nth argv (+ start i))))
+      (.apply f c args))))
+
 (defn wrap-render
   "Calls the render function of the component `c`.  If result `res` evaluates to a:
      1) Vector (form-1 component) - Treats the vector as hiccup and returns
@@ -79,15 +102,8 @@
         ;; in that case, the :render fn is called with just `this` as argument.
         res (if (true? (.-cljsLegacyRender c))
               (.call f c c)
-              (let [v (get-argv c)
-                    n (count v)]
-                (case n
-                  1 (.call f c)
-                  2 (.call f c (nth v 1))
-                  3 (.call f c (nth v 1) (nth v 2))
-                  4 (.call f c (nth v 1) (nth v 2) (nth v 3))
-                  5 (.call f c (nth v 1) (nth v 2) (nth v 3) (nth v 4))
-                  (.apply f c (.slice (into-array v) 1)))))]
+              ;; argv[0] is the component itself
+              (call-render f c (get-argv c) 1))]
     (cond
       (vector? res) (p/as-element compiler res)
       (ifn? res) (let [f (if (reagent-class? res)
@@ -403,8 +419,8 @@
   [compiler ^clj c]
   (let [f (.-reagentRender c)
         _ (assert-callable f)
-        argv (.-argv c)
-        res (apply f argv)]
+        ;; argv is without the component
+        res (call-render f c (.-argv c) 0)]
     (cond
       (vector? res) (p/as-element compiler res)
       (ifn? res) (let [f (if (reagent-class? res)
