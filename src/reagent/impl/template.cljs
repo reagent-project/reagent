@@ -182,7 +182,10 @@
   properties and set up the optional React key if set."
   [tag v]
   (let [jsprops #js {}]
-    (set! (.-argv jsprops) (subvec v 1))
+    ;; The whole Hiccup vector, as with class components: no subvec to
+    ;; allocate, and no subvec nth when reading the arguments.
+    (set! (.-argv jsprops) v)
+    (set! (.-argvStart jsprops) 1)
     (when-some [key (util/react-key-from-vec v)]
       (set! (.-key jsprops) key))
     (react/createElement tag jsprops)))
@@ -190,7 +193,8 @@
 (defn function-element [tag v first-arg compiler]
   (let [jsprops #js {}]
     (set! (.-reagentRender jsprops) tag)
-    (set! (.-argv jsprops) (subvec v first-arg))
+    (set! (.-argv jsprops) v)
+    (set! (.-argvStart jsprops) first-arg)
     ; (set! (.-opts jsprops) opts)
     (when-some [key (util/react-key-from-vec v)]
       (set! (.-key jsprops) key))

@@ -431,12 +431,20 @@
     comp
     (p/reactify-component compiler comp)))
 
+(defn- argv-start
+  "Index of the first render fn argument in the argv of a function component
+  (1, or 2 for `:f>`). Props made by hand, e.g. by
+  `functional-reactify-component` or for `:r>`, have just the arguments in
+  argv and no start."
+  [^clj o]
+  (or (.-argvStart o) 0))
+
 (defn functional-wrap-render
   [compiler ^clj c]
   (let [f (.-reagentRender c)
         _ (assert-callable f)
-        ;; argv is without the component
-        res (call-render f c (.-argv c) 0)]
+        ;; argv is the whole Hiccup vector, arguments from argvStart on
+        res (call-render f c (.-argv c) (argv-start c))]
     (cond
       (vector? res) (p/as-element compiler res)
       (ifn? res) (let [f (if (reagent-class? res)
@@ -460,6 +468,7 @@
     (let [c #js {}]
       (set! (.-reagentRender c) (.-reagentRender jsprops))
       (set! (.-argv c) (.-argv jsprops))
+      (set! (.-argvStart c) (.-argvStart jsprops))
       (functional-do-render compiler c))
     (let [argv (.-argv jsprops)
           tag (.-reagentRender jsprops)
@@ -503,6 +512,7 @@
       ;; Argv is also stored in the state,
       ;; so reaction fn will always see the latest value.
       (set! (.-argv reagent-state) argv)
+      (set! (.-argvStart reagent-state) (.-argvStart jsprops))
 
       (batch/mark-rendered reagent-state)
 
