@@ -29,6 +29,12 @@
   `:on-change` rejected wasn't reverted, and the first render with state that
   lagged behind the typed text could lose keys.
   [#688](https://github.com/reagent-project/reagent/issues/688)
+- Fix controlled inputs with a `:value` that isn't a string (e.g. a parsed
+  number): the value is compared with the typed text as a string. With
+  state updated on a later tick they lost keystrokes, and with sync state
+  each keystroke wrote the same text to the node again. A new value written
+  to a focused text input now keeps the cursor's distance from the end, like
+  with a string value (it moved to the end).
 - Fix the cursor and the last character of a controlled text input being cut
   off in Chrome when `:on-change` changes the value (e.g. upper-cases it) of
   a text that overflows the input: Reagent now scrolls to the end when the
