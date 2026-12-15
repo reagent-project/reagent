@@ -259,7 +259,16 @@
   (ratom/make-track! f args))
 
 (defn dispose!
-  "Stop the result of track! from updating."
+  "Stops a reaction, e.g. the result of track! or run!, from updating.
+
+  The reaction stops watching the atoms it derefs, drops its value and
+  calls its :on-dispose. A reaction is also disposed automatically when the
+  last component or reaction watching it stops derefing it.
+
+  A disposed reaction is like a new one: a deref outside a component or
+  reaction runs its function again on every deref, and a deref inside one
+  starts it again. A disposed track! or run! doesn't start running again by
+  itself."
   [x]
   (ratom/dispose! x))
 

@@ -222,7 +222,8 @@ Reactions are what give `r/atom`, `r/cursor`, and `r/wrap` their power.
 `make-reaction` takes one argument, `f`, and an optional options map. The options map specifies what happens to `f`:
 
 * `auto-run` (boolean) specifies whether `f` runs on change
-* `on-set` and `on-dispose` are run when the reaction is set and unset from the DOM
+* `on-set` runs when the reaction is `reset!`, before its watchers are notified
+* `on-dispose` runs when the reaction is disposed (see below)
 * `derefed` **TODO unclear**
 
 Reactions are very useful when
@@ -259,6 +260,28 @@ using plain `make-reaction`:
  [:div "Is username and password populated ?" @fields-populated?])
 ```
 Reactions are executed asynchronously, so be sure to call `flush` if you depend on reaction side effects.
+
+### Disposing reactions
+
+A reaction stays up to date while components or other reactions deref it
+(or `add-watch` watches it). When the last of them goes away, the reaction is
+disposed: it stops watching the atoms it derefs, drops its value and calls
+`on-dispose`. `r/dispose!` does the same explicitly, e.g. to
+stop a `run!` or `track!`.
+
+A disposed reaction is like a new one, not dead:
+
+* A deref outside a component or reaction (e.g. in an event handler) runs
+  its function on every deref, without caching.
+* A deref inside a component or reaction starts it again, so a component
+  can stop derefing a reaction and deref it again later. `on-dispose` runs
+  again when it is disposed the next time, so it should work when called
+  more than once.
+* A disposed `run!` or `track!` doesn't start running again by itself.
+
+Disposing a reaction that components or reactions still deref leaves them
+without updates until something derefs it again. Let the reaction be
+disposed when they stop derefing it instead.
 
 ## The track function
 
