@@ -204,16 +204,26 @@
     (cond
       (some? r) (-deref r)
       (nil? *ratom-context*) (f)
-      :else (let [r (make-reaction
-                     f :on-dispose (fn [x]
-                                     (when debug (swap! -running dec))
-                                     (as-> (.-reagReactionCache o) _
-                                       (dissoc _ k)
-                                       (set! (.-reagReactionCache o) _))
-                                     (when (some? obj)
-                                       (set! (.-reaction obj) nil))
-                                     (when (some? destroy)
-                                       (destroy x))))
+      :else (let [r (make-reaction f)
+                  _ (set! (.-on-dispose r)
+                          (fn [x]
+                            ;; A disposed reaction can be derefed again by
+                            ;; someone holding it, and is disposed again
+                            ;; later. Only the first dispose removes it from
+                            ;; the cache, which may hold a newer reaction for
+                            ;; k by then.
+                            (when (identical? r (get (.-reagReactionCache o) k))
+                              (when debug (swap! -running dec))
+                              (as-> (.-reagReactionCache o) _
+                                (dissoc _ k)
+                                (set! (.-reagReactionCache o) _))
+                              (when (and (some? obj)
+                                         (identical? r (.-reaction obj)))
+                                (set! (.-reaction obj) nil)))
+                            ;; x is the value of this run, e.g. with-let
+                            ;; values whose finally hasn't run yet.
+                            (when (some? destroy)
+                              (destroy x))))
                   v (-deref r)]
               (set! (.-reagReactionCache o) (assoc m k r))
               (when debug (swap! -running inc))
@@ -558,6 +568,9 @@
       (set! state nil)
       (set! auto-run nil)
       (set! dirty? true)
+      ;; Like a new reaction: a later deref runs f again instead of
+      ;; rethrowing an error caught before dispose.
+      (set! caught nil)
       (when (some? wg)
         (dotimes [i (alength wg)]
           (-remove-watch (aget wg i) this)))
@@ -600,7 +613,9 @@
   - :auto-run - starts running the reaction immediately, and runs again when
   atoms deferenced in the function change.
   - :on-set - runs when reaction value is updated, before notifying watchers.
-  - :on-dispose - runs when the reaction is disposed."
+  - :on-dispose - runs when the reaction is disposed, with its last value.
+  A reaction that is used again after dispose and then disposed again runs
+  it again, so it should work when called more than once."
   [f & {:keys [auto-run on-set on-dispose]}]
   (let [reaction (->Reaction f nil true false nil nil nil nil 0 0)]
     (._set-opts reaction {:auto-run auto-run

@@ -39,6 +39,15 @@
   changes after being hidden and shown again. See
   [React Features](./doc/ReactFeatures.md#activity).
   [#720](https://github.com/reagent-project/reagent/pull/720)
+- Fix a reaction that caught an error rethrowing it after `dispose!`, even
+  when its atoms changed: a disposed reaction now runs its function again.
+  Document what a disposed reaction does: it's like a new one, and a deref
+  in a component or reaction starts it again. See
+  [Disposing reactions](./doc/ManagingState.md#disposing-reactions).
+  [#617](https://github.com/reagent-project/reagent/issues/617)
+- Fix `track` removing a newer cached reaction from its cache when an older
+  one for the same function and arguments, used again after dispose, was
+  disposed again.
 
 ### Controlled inputs
 

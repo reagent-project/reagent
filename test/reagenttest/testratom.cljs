@@ -668,8 +668,75 @@
 
     (is (= @run-number 2))
     (swap! ra inc)
+    ;; A disposed reaction is like a new one (#617): a deref outside a
+    ;; reactive context runs f each time, without caching.
+    (is (= 2 @r1))
+    (is (= @run-number 3))
     @r1
-    ;; TODO: https://github.com/reagent-project/reagent/pull/270
-    ;; Consider what should happen here (exception? log a warning?) and
-    ;; document the behaviour.
-    #_(is (= @run-number 2))))
+    (is (= @run-number 4))))
+
+(deftest disposed-reaction-is-reactivated-by-reactive-deref
+  (let [runs (running)
+        a (rv/atom 0)
+        disposes (atom 0)
+        b (rv/make-reaction #(deref a) :on-dispose #(swap! disposes inc))
+        c (run! @b)]
+    (dispose b)
+    (is (= 1 @disposes))
+    (dispose c)
+    (let [log (atom [])
+          c2 (run! (swap! log conj @b))]
+      (swap! a inc)
+      (r/flush)
+      (is (= [0 1] @log) "b watches a again")
+      (dispose c2)
+      (is (= 3 @disposes)
+          "on-dispose runs again each time b loses its last watcher"))
+    (is (= runs (running)))))
+
+(deftest disposed-run!-isnt-restarted
+  (let [a (rv/atom 0)
+        log (atom [])
+        r (run! (swap! log conj @a))]
+    (dispose r)
+    (swap! a inc)
+    (r/flush)
+    (is (= [0] @log))
+    (is (= {} (.-watches ^clj a)))))
+
+(deftest disposed-reaction-forgets-caught-error
+  (let [a (rv/atom 1)
+        b (reaction (if (zero? @a) (throw (js/Error. "zero")) @a))]
+    (add-watch b :test (fn [_ _ _ _]))
+    (rv/run b)
+    (reset! a 0)
+    ;; The queued run of b catches the error.
+    (r/flush)
+    (is (some? (.-caught b)))
+    (dispose b)
+    (remove-watch b :test)
+    (reset! a 5)
+    (is (= 5 @b) "doesn't rethrow the error from before dispose")))
+
+(deftest track-cache-keeps-newer-reaction-when-old-one-is-disposed-again
+  (let [runs (running)
+        a (rv/atom 0)
+        f (fn [x] (+ x @a))
+        t (r/track f 1)
+        c1 (run! @t)
+        old (.-reaction t)]
+    (dispose c1)
+    (is (nil? (.-reaction t)))
+    (let [log (atom [])
+          c2 (run! (swap! log conj @t))
+          newer (.-reaction t)]
+      (is (not (identical? old newer)))
+      ;; Something still holding the old reaction derefs it, and the old
+      ;; reaction is disposed again when that ends.
+      (dispose (run! @old))
+      (is (identical? newer (.-reaction t)))
+      (swap! a inc)
+      (r/flush)
+      (is (= [1 2] @log))
+      (dispose c2))
+    (is (= runs (running)))))
