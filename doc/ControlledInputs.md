@@ -22,27 +22,108 @@ after updating the value.
 
 ## Async state updates
 
-If `:on-change` updates the state on a later tick, e.g. with re-frame
-`dispatch`, the state lags behind the typed text until the update arrives.
-Reagent checks the value right after the next render: if the state hasn't
-caught up by then, Reagent takes the change as rejected and writes the
-older value back to the input. Keys typed meanwhile can be lost, and IME
-composition (e.g. Korean) can end up with doubled or leftover letters. A
-re-render with the lagging state (e.g. when the parent re-renders) writes the
-older value too.
-([#676](https://github.com/reagent-project/reagent/issues/676))
+`:on-change` can update the state on a later tick, e.g. with re-frame
+`dispatch`. While the state lags behind the typed text, Reagent doesn't write
+the older values back to the input, also when something else re-renders the
+input meanwhile (e.g. its parent). Reagent only writes the value to the input
+when the input renders a new value that `:on-change` didn't report, e.g. when
+the application clears the input. After the input loses focus (and the next
+render), Reagent forgets the values `:on-change` reported, so a render of an
+older value after that is written, and the following renders catch up.
 
-Update the state of a controlled input synchronously, e.g. with re-frame
-`dispatch-sync` or by updating a ratom in `:on-change`.
+## Rejecting a change
+
+If `:on-change` keeps the state unchanged, the typed text stays in the input.
+Reagent can't tell this apart from state that is updated later (e.g. a re-frame
+event queue that is busy for longer than a frame), and writing the rendered
+value back then would lose the keys typed meanwhile. To reject a change,
+call `r/reject-change!` with the event in `:on-change`. It puts the value the
+input had before the change back into the input:
+
+```clojure
+[:input {:value @state
+         :on-change (fn [e]
+                      (let [v (.. e -target -value)]
+                        (if (re-matches #"\d*" v)
+                          (reset! state v)
+                          (r/reject-change! e))))}]
+```
+
+This works also when the state is updated later. With re-frame, validate in
+`:on-change` (the event handler doesn't see the input) and only dispatch
+accepted values:
+
+```clojure
+[:input {:value @(rf/subscribe [:digits])
+         :on-change (fn [e]
+                      (let [v (.. e -target -value)]
+                        (if (re-matches #"\d*" v)
+                          (rf/dispatch [:set-digits v])
+                          (r/reject-change! e))))}]
+```
+
+`:on-change` can also write a value into the input itself, e.g. the last
+accepted value. Don't write the value from the last render (e.g. a value
+captured when the component rendered), or state that is updated later: with
+keys typed since, it is older than the input, and writing it loses them.
+
+## Transforming a change
+
+If `:on-change` changes the typed text (e.g. upper-cases or filters it) and
+updates the state synchronously, putting the transformed value into the state
+is enough: Reagent writes it when the input renders. Call
+`r/transform-change!` with the event and the transformed value when:
+
+- the state is updated later (e.g. re-frame `dispatch`). Otherwise the later
+  render of the transformed value looks like a new value from the application,
+  and writing it loses the keys typed meanwhile.
+- the transformed value equals the current state (e.g. a dropped character).
+  Nothing is rendered then, and the typed text would stay.
+
+`r/transform-change!` writes the value into the input during `:on-change`,
+keeps the cursor at the same distance from the end of the text, and treats
+later renders of it as the state catching up:
+
+```clojure
+[:input {:value @(rf/subscribe [:code])
+         :on-change (fn [e]
+                      (let [v (str/upper-case (.. e -target -value))]
+                        (r/transform-change! e v)
+                        (rf/dispatch [:set-code v])))}]
+```
+
+As with rejecting, transform in `:on-change`, not in the re-frame event
+handler: Reagent only knows about values `:on-change` reported.
+
+When `:on-change` rejects, transforms or writes a value, Reagent keeps the
+cursor where the key was typed (its distance from the end of the text),
+unless `:on-change` moves it somewhere other than the end of the text.
+Reagent can't tell a cursor that `:on-change` put at the end apart from the
+browser moving it there when the value is written. To put the cursor at the
+end, move it after the event, e.g. with `r/after-render`.
+
+## Development-build warning
+
+In development builds, Reagent logs a warning once per input if, a second
+after the input loses focus, it still shows text that its `:value` doesn't
+have. That usually means `:on-change` rejects or transforms a change by
+keeping the state unchanged. The warning never changes the input. State that
+is updated very slowly, or a value kept on purpose (e.g. `"1."` while the
+state holds the number `1`), can trigger it too.
 
 ## Known issues
 
-- With state updated on a later tick (e.g. re-frame `dispatch`), typed text
-  can be reverted as if it were rejected and keys can be lost, see
-  [Async state updates](#async-state-updates).
-- If `:on-change` rejects a change (keeps the value unchanged), the rendered
-  value is restored on the next render. Keys typed very quickly after it,
-  before that render, can be lost when the value is restored.
+- If `:on-change` transforms the value (e.g. upper-cases it) and updates the
+  state asynchronously without `r/transform-change!`, fast typing can lose
+  keys: Reagent can't tell the transformed value apart from a new value set by
+  the application. Call `r/transform-change!`, see
+  [Transforming a change](#transforming-a-change).
+- If `:on-change` rejects a change by keeping the state unchanged, the typed
+  text stays in the input, but not in the state. Call `r/reject-change!`, see
+  [Rejecting a change](#rejecting-a-change).
+- If `:on-change` transforms the typed text back to the current state (e.g.
+  drops a typed `0`), nothing is rendered and the typed text stays, as with a
+  rejected change. Call `r/transform-change!`.
 - `email` and `number` inputs don't have the Selection API, so Reagent can't
   restore the cursor when it writes a different value to them. If
   `:on-change` changes the typed value of such an input, the cursor moves to
