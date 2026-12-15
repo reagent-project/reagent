@@ -30,6 +30,10 @@
 - Fix render fns getting the fn itself as `this` with the function
   components compiler: it is now the component, as with the class compiler.
   [#715](https://github.com/reagent-project/reagent/pull/715)
+- Fix components inside React `<Activity>` no longer updating from ratom
+  changes after being hidden and shown again. See
+  [React Features](./doc/ReactFeatures.md#activity).
+  [#720](https://github.com/reagent-project/reagent/pull/720)
 
 ### Controlled inputs
 

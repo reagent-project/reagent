@@ -137,11 +137,24 @@
 ;; though unmount is called on initialization. It we let the dispose to be
 ;; called, we lose the ratom watches from derefs inside reagent-render, and
 ;; there is no good way to restore them.
+;;
+;; React <Activity mode="hidden"> also runs unmount cleanup, but keeps the
+;; component and mounts it again when it is shown, maybe much later. Once the
+;; cleanup has disposed the render ratom, the component is "detached": it
+;; renders without a ratom (no watches to leak if it is never shown again),
+;; and when it is mounted again, it re-renders to create a new render ratom
+;; and to catch up with ratom changes while it was hidden.
+
+(defn detached? [^clj component-state]
+  (true? (.-cljsDetached component-state)))
 
 (defn cancel-cleanup [^clj component-state]
   (when (.-cleanup-queued component-state)
     (set! (.-cleanup-cancelled component-state) true)
-    (set! (.-cleanup-queued component-state) false)))
+    (set! (.-cleanup-queued component-state) false))
+  (when (detached? component-state)
+    (set! (.-cljsDetached component-state) false)
+    (.forceUpdate ^js component-state)))
 
 ;; Delay ratom dispose call so it can be cancelled if mount/setup is second time.
 (defn queue-cleanup [^clj component-state]
@@ -154,7 +167,10 @@
            (when (false? (.-cleanup-cancelled component-state))
              (set! (.-cleanup-queued component-state) false)
              (batch/mark-rendered component-state)
-             (some-> (gobj/get component-state "cljsRatom") ratom/dispose!)))))
+             (set! (.-cljsDetached component-state) true)
+             (when-some [rat (gobj/get component-state "cljsRatom")]
+               (gobj/set component-state "cljsRatom" nil)
+               (ratom/dispose! rat))))))
 
 ;;; Method wrapping
 
@@ -294,7 +310,7 @@
            :cljsLegacyRender legacy-render
            :reagentRender render-fun
            :render (fn render []
-                     (this-as c (if util/*non-reactive*
+                     (this-as c (if (or util/*non-reactive* (detached? c))
                                   (do-render c compiler)
                                   (let [^clj rat (gobj/get c "cljsRatom")]
                                     (batch/mark-rendered c)
@@ -491,7 +507,11 @@
       (batch/mark-rendered reagent-state)
 
       ;; static-fns :render
-      (if (nil? rat)
+      (cond
+        (detached? reagent-state)
+        (functional-do-render compiler reagent-state)
+
+        (nil? rat)
         (ratom/run-in-reaction
          ;; Mock Class component API
          #(functional-do-render compiler reagent-state)
@@ -499,7 +519,9 @@
          "cljsRatom"
          batch/queue-render
          rat-opts)
+
         ;; TODO: Consider passing props here, instead of keeping them in state?
+        :else
         (._run rat false)))))
 
 (defn functional-render-memo-fn
