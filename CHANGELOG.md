@@ -6,6 +6,11 @@
 
 ### Bug fixes
 
+- Fix using the same fn both as `[f ...]` and `[:f> f ...]` with the default
+  class compiler: both got the component cached by the first one rendered, so
+  `:f>` got a class (arguments shifted by one, hooks threw) or `[f ...]` got
+  a function component and failed.
+  [#718](https://github.com/reagent-project/reagent/issues/718)
 - Fix `run!` and other `:auto-run true` reactions running twice for one
   change when they deref both an atom and a reaction of that atom.
   [#696](https://github.com/reagent-project/reagent/issues/696)

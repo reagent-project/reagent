@@ -270,19 +270,13 @@
   ;; Calls with up to 6 arguments are unrolled, more go through .apply
   (let [variadic (fn [& args]
                    [:div (string/join "," args)])
-        fixed-fns (fn []
-                    {0 (fn [] [:div ""])
-                     1 (fn [a] [:div (str a)])
-                     2 (fn [a b] [:div (str a "," b)])
-                     5 (fn [a b c d e] [:div (string/join "," [a b c d e])])
-                     6 (fn [a b c d e f] [:div (string/join "," [a b c d e f])])
-                     7 (fn [a b c d e f g] [:div (string/join "," [a b c d e f g])])
-                     8 (fn [a b c d e f g h] [:div (string/join "," [a b c d e f g h])])})
-        fixed (fixed-fns)
-        ;; Separate fns for :f>: with the class compiler, a fn used both as
-        ;; [f] and [:f> f] gets the class cached for [f] (same cache key,
-        ;; https://github.com/reagent-project/reagent/issues/718)
-        fixed-f> (fixed-fns)
+        fixed {0 (fn [] [:div ""])
+               1 (fn [a] [:div (str a)])
+               2 (fn [a b] [:div (str a "," b)])
+               5 (fn [a b c d e] [:div (string/join "," [a b c d e])])
+               6 (fn [a b c d e f] [:div (string/join "," [a b c d e f])])
+               7 (fn [a b c d e f g] [:div (string/join "," [a b c d e f g])])
+               8 (fn [a b c d e f g h] [:div (string/join "," [a b c d e f g h])])}
         form-2 (fn [& _]
                  (fn [& args]
                    [:div (string/join "," args)]))]
@@ -292,11 +286,33 @@
       (testing (str n " arguments")
         (is (= expected (as-string (into [variadic] args))))
         (when-some [f (fixed n)]
-          (is (= expected (as-string (into [f] args)))))
-        (when-some [f (fixed-f> n)]
+          (is (= expected (as-string (into [f] args))))
           ;; Function component: argv is a subvec starting from index 2
           (is (= expected (as-string (into [:f> f] args)))))
         (is (= expected (as-string (into [form-2] args))))))))
+
+(u/deftest same-fn-as-component-and-f>
+  ;; https://github.com/reagent-project/reagent/issues/718
+  ;; With the class compiler, [f] and [:f> f] need separate cached
+  ;; components: a class for [f], a function component for [:f> f].
+  (let [make-f (fn []
+                 ;; Uses a hook only when asked, so that it also works as a
+                 ;; class component.
+                 (fn [hook? a b]
+                   (let [v (if hook?
+                             (first (react/useState "h"))
+                             "-")]
+                     [:div (str a "," b "," v)])))]
+    (testing "[f] first, then [:f> f]"
+      (let [f (make-f)]
+        (is (= "<div>0,1,-</div>" (as-string [f false 0 1])))
+        (is (= "<div>0,1,h</div>" (as-string [:f> f true 0 1])))
+        (is (= "<div>0,1,-</div>" (as-string [f false 0 1])))))
+    (testing "[:f> f] first, then [f]"
+      (let [f (make-f)]
+        (is (= "<div>0,1,h</div>" (as-string [:f> f true 0 1])))
+        (is (= "<div>0,1,-</div>" (as-string [f false 0 1])))
+        (is (= "<div>0,1,h</div>" (as-string [:f> f true 0 1])))))))
 
 (u/deftest ^:dom render-this-is-current-component
   (let [this-ok (atom nil)
