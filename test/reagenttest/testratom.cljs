@@ -580,6 +580,24 @@
     (dispose r)
     (is (= runs (running)))))
 
+(deftest exception-caught-by-derefer-recovers
+  ;; Derefing a reaction that threw still makes it a dependency, so a run!
+  ;; that catches the error sees the reaction recover.
+  (let [runs (running)
+        a (rv/atom 1)
+        b (reaction (if (zero? @a) (throw (js/Error. "zero")) @a))
+        log (atom [])
+        c (run! (swap! log conj (try @b (catch :default _ :err))))]
+    (is (= [1] @log))
+    (reset! a 0)
+    (r/flush)
+    (is (= [1 :err] @log))
+    (reset! a 2)
+    (r/flush)
+    (is (= [1 :err 2] @log))
+    (dispose c)
+    (is (= runs (running)))))
+
 (deftest exception-side-effect
   (let [runs (running)
         state (r/atom {:val 1})

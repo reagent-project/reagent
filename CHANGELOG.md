@@ -6,6 +6,9 @@
 
 ### Bug fixes
 
+- Fix a reaction or `run!` that catches the error of a failed reaction it
+  derefs: it didn't record the dependency, so it stopped watching the failed
+  reaction and never re-ran when that reaction recovered.
 - Fix using the same fn both as `[f ...]` and `[:f> f ...]` with the default
   class compiler: both got the component cached by the first one rendered, so
   `:f>` got a class (arguments shifted by one, hooks threw) or `[f ...]` got
