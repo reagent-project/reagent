@@ -221,7 +221,8 @@
   input, like transform-change! with that value."
   [e]
   (when-some [node (change-node e "reject-change!")]
-    (set! (.-value node) (.-previous *change*))))
+    (let [^js c *change*]
+      (set! (.-value node) (.-previous c)))))
 
 (def ^:dynamic *diverged-check-delay*
   "Milliseconds after an input loses focus before the development-build check
@@ -319,12 +320,17 @@
       ;; React converts the initial value itself.
       (set! (.-defaultValue jsprops) (if (nil? v) "" v))
       (set! (.-onChange jsprops) #(input-handle-change this on-change %))
-      (let [on-blur (.-onBlur jsprops)]
-        (set! (.-onBlur jsprops)
+      ;; One wrapper per input, not a new fn each render: the latest
+      ;; :on-blur is read from the instance.
+      (set! (.-cljsOnBlur this) (.-onBlur jsprops))
+      (when-not (.-reagentBlurFn this)
+        (set! (.-reagentBlurFn this)
               (fn [e]
                 (input-handle-blur this)
-                (when (fn? on-blur)
-                  (on-blur e)))))
+                (let [on-blur (.-cljsOnBlur this)]
+                  (when (fn? on-blur)
+                    (on-blur e))))))
+      (set! (.-onBlur jsprops) (.-reagentBlurFn this))
       (set! (.-ref jsprops) (.-reagentRefFn this)))))
 
 (defn input-mount [^clj this]

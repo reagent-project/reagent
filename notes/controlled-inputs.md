@@ -30,8 +30,16 @@ The typed text stays visible while the state differs. To reject a change,
 the input had before the change back into it (`doc/ControlledInputs.md`,
 "Rejecting a change"). It works with async state too.
 
-Whether the breaking change stays is still open. These are options to soften
-it or make rejecting easier.
+Decided 2026-12-15: the breaking change ships as Reagent 3.0 without the
+settled hook below. Rejecting and transforming in `:on-change` is the only
+approach that loses no keys in every scenario measured. The hook stays
+parked in PR #704 (branch `claude/input-settled-hook-prototype-fc9170`). It
+can come back in 3.x without a breaking change, ideally on a public re-frame
+"idle" API instead of re-frame's internals, if real apps can't migrate.
+Release gate: a re-com release whose `:validation-regex` rejects with
+`r/reject-change!`. An overnight variant that made the hook the default and
+tracked async work by patching browser timer and promise globals was ruled
+out (zone.js-style patching). The sections below are the options considered.
 
 ## Possible solutions
 
@@ -171,6 +179,267 @@ only adds a requirement for async transforms.
 
 The `upper-async` scenario (transform through async state without the
 function) stays a known issue, now pointing to `upper-transform-change-async`.
+
+### Settled hook (parked, not in 3.0)
+
+Prototyped in #704 on 2026-12-14, then left out of 3.0 on 2026-12-15 (see
+"Where things stand"). The code, tests and e2e scenarios with real re-frame
+and re-com are on #704's branch. Its API there: `r/set-input-settled-fn!`
+and `reagent.re-frame/install!`.
+
+**Idea: revert once the state has settled.** For old apps that reject by
+keeping the state unchanged (re-com's `:validation-regex`, re-frame apps
+that validate in the event handler, which never sees the input). Instead of
+guessing with a timeout, run the revert check only when the state has
+settled:
+
+- Reagent's own queues (ratoms, reactions, renders) are empty after a flush.
+  Reagent can check this itself, repeating if a flush queues more.
+- The app's pending updates have landed, reported through an opt-in hook.
+  For re-frame: its event queue is idle. Reagent can't require re-frame
+  (re-frame depends on Reagent), so re-frame would add the hook; re-frame is
+  likely the only implementer.
+
+Then the rendered value is final: if it differs from the input, writing it
+can't lose keys.
+
+- Without the hook: no revert, as #690.
+- With it: changes made with `r/reject-change!` / `r/transform-change!`
+  already match, so the check does nothing for them (no flash). Other
+  rejections are reverted when Reagent and the queue are idle: in the
+  prototype a few ms after the key in headless Chromium (next frame), longer
+  while a busy queue drains (measurements below). The rejected text is
+  visible meanwhile, as in 2.0.x.
+- Installing the hook promises that every async update to an input's state
+  is reported. An unreported one (e.g. `setTimeout` or a fetch in
+  `:on-change`) can be reverted too early, and keys typed in that gap are
+  lost. The hook is global, so this applies to every input in the app (see
+  "What still fails").
+- Opt-in and additive, so it can come after #690 without breaking anything.
+
+What the prototype does and measures:
+
+**API (experimental):** `(r/set-input-settled-fn! f)`. After a change,
+Reagent calls `(f done)`; `f` calls `done` when the app has no state updates
+pending, right away if it has none. Default nil: #690's behavior, never
+reverts.
+
+**Check** (`reagent.impl.input`, "Settled hook"):
+
+1. After each change (in `input-handle-change`, after `:on-change`), if no
+   check is in flight for the input, `batch/do-when-idle` waits for a flush
+   that leaves Reagent's queues empty (no reactions, renders or
+   before-flush/after-render callbacks queued; new in `batching.cljs`, with
+   `ratom-queued?` set from `ratom.cljs`).
+2. Then it calls `f`. If `done` is called synchronously, Reagent's queues and
+   the app's are empty at the same moment, so the rendered value is final:
+   pending values are cleared and the rendered value goes through
+   `input-component-set-value` (cursor handling as for any write).
+3. If `done` is called later: if Reagent still has nothing queued (the
+   updates changed nothing it renders, e.g. a rejected change), revert then;
+   otherwise back to 1 (flush, ask again).
+
+So a revert only happens at a moment when every update the hook knows about
+is applied and rendered; it can never write a lagging value. A change
+counter (like the old `cljsChangeCount`) isn't needed: one check per input is
+in flight, and it ends at a moment when all changes so far are settled.
+Changes handled with `r/reject-change!`/`r/transform-change!` (and
+accepted ones) already match the rendered value then, so the check writes
+nothing. Cost without the hook: one nil check per change. With it: a closure
+and a small JS object per check, at most one check per input.
+
+**Dev warning:** skipped while the input's check is in flight (it will
+revert). After a check, the warning works as before: a remaining divergence
+means an update the hook doesn't know about.
+
+**re-frame hook** (`src/reagent/re_frame.cljs`, `reagent.re-frame`; re-frame
+is a provided dependency in `project.clj`, and a dev dependency in
+`shadow-cljs.edn` and `deps.edn`): `done` right away if `re-frame.router/event-queue` has
+`fsm-state` `:idle` and an empty queue, else from a post-event callback once
+the remaining queue is empty (the run is about to finish; events dispatched
+by handlers are in the queue). While checks wait, it also polls every 50 ms
+for an idle queue: a handler that throws makes re-frame go idle without
+post-event callbacks.
+
+**Tests:** `reagenttest.testinputsettled` (both compilers, 14 tests): sync
+rejection (ratom unchanged), rejection then more typing, re-com-style
+internal ratom, `reject-change!`/`transform-change!` with the hook (no extra
+writes), re-frame handler rejection, a throwing handler, busy queue (3 extra hops per event)
+with renders and frames between keys, keys typed before the queue runs,
+`transform-change!` with re-frame, a held fake hook (no revert while busy;
+immediate vs. after-flush revert), no dev warning while waiting, and the
+known limit below (asserts the bad behavior). Mutation checks: with the
+write disabled 8 tests fail; with a stand-in that ignores re-frame's queue
+the 3 no-lost-keys tests fail. e2e (`/?settled` on the e2e page, scenarios
+`rf-reject`, `rf-busy`, `rf-reject-busy` with real `rf/dispatch`): rejection
+and caret for `reject-sync`, `rf-reject`, `rf-reject-busy`; fast typing with
+rejected keys ends at the state; fast typing with a busy queue (4 events of
+4 ms per change) loses no keys. 170/170 with `--repeat-each 10`.
+
+**Event-handler and re-com scenarios: 2.0.1 vs #690 vs the hook.** e2e
+page, re-frame state (`rf/dispatch`), real re-com 2.29.6 `input-text`.
+Rejecting in the handler or by not updating the rendered state is what old
+apps do, not the recommended way (`r/reject-change!` /
+`r/transform-change!` in `:on-change`). Slow: `ab1c2d` with 100 ms between
+keys. Fast: a 43-character sentence with two digits, 10 ms between keys.
+2.0.1: the same page built against the `v2.0.1` tag. 2 runs each
+(exploration spec, not committed); the #690 and hook columns are also
+covered by the committed specs.
+
+| Scenario | 2.0.1 | #690, no hook | #690 + hook |
+|---|---|---|---|
+| Handler rejects digits (`rf-reject`, `rf-upper-reject`), slow | reverted | digits stay | reverted |
+| same, fast | **keys lost** | no keys lost, digits stay | no keys lost; keys typed after a digit before the revert go with it |
+| Handler rejects, busy queue (`rf-reject-busy`, `rf-upper-reject-busy`), slow | reverted | digits stay | reverted (~23 ms) |
+| same, fast | **keys lost** | no keys lost, digits stay | everything after the first digit removed: the queue is busy until typing stops |
+| Busy queue, accepts everything (`rf-busy`), fast | **keys lost** | no keys lost | no keys lost |
+| Handler upper-cases (`rf-upper`, `re-com-upper`), slow | upper-cased | upper-cased | upper-cased |
+| same, fast | **keys lost** | **keys lost** (row 11) | **keys lost** |
+| re-com `:validation-regex`, `:change-on-blur? false` (`re-com-regex`, also busy), slow | reverted | digits stay | reverted |
+| same, fast | **keys lost** | no keys lost, digits stay | no keys lost; keys after a digit before the revert go with it |
+| re-com `:validation-regex`, default `:change-on-blur? true` (`re-com-regex-blur`), slow | reverted | digits stay | reverted |
+| same, fast | no keys lost | no keys lost, digits stay | no keys lost (one run dropped a key after a digit) |
+| re-com without regex, handler rejects (`re-com-reject-handler`), slow | reverted | digits stay | reverted |
+| same, fast | **keys lost** | no keys lost, digits stay | everything after the first digit removed |
+| re-com `:on-alter` upper-case (`re-com-on-alter`), fast | **keys lost** | no keys lost | no keys lost |
+
+So for re-frame and re-com apps the hook brings back 2.0.1's reverts
+without its lost keys, except for transforms in the event handler (lose
+keys everywhere; needs `r/transform-change!` or re-com's `:on-alter`). The
+cost: with fast typing, keys typed after a rejected key until the revert are
+dropped too (the app validates the whole text), which with a busy queue can
+be the rest of what was typed. Not measured here: 2.0.1 with
+non-re-frame async state (`setTimeout`), which the hook breaks (see below)
+and 2.0.1 also lost keys with (#676).
+
+Real re-com differs from a re-com-like copy tried first: re-com sets its
+external model to the typed value after `:on-change` and resets its
+internal ratom when `:model` differs, so a handler rejection is reverted
+with the hook, and a busy queue doesn't lose keys.
+
+**How long the rejected character stays visible** (headless Chromium,
+input event to text without the digit, 20 keys per run, 5 runs):
+
+| Scenario | Median | Max |
+|---|---|---|
+| `reject-sync` (ratom unchanged) | 1.7-2.1 ms | 2.3-4.8 ms |
+| `rf-reject` (re-frame handler) | 2.0-2.7 ms | 3.2-5.0 ms (one run 19 ms) |
+| `rf-reject-busy` (16 ms of handlers per change) | 22-23 ms | 25-28 ms |
+
+The revert comes with the next animation frame after the queue is idle;
+headless Chromium runs frames right after tasks, a 60 Hz display adds up to
+16 ms. Before the "revert right away if Reagent has nothing queued" step,
+`rf-reject` took a frame more (median 26 ms).
+
+**What still fails or is risky:**
+
+- **Updates the hook doesn't know about are reverted too early and lose
+  keys**, like the old timed revert: a `setTimeout`/promise/core.async update
+  in `:on-change`, `dispatch-later`, http effects that set the value. The
+  hook is global, so this hits every such input in the app, including ones
+  that work with #690 and no hook. On the e2e page every `*-async` scenario
+  (`text-async`, `text-async-slow`, `reject-change-async`,
+  `upper-transform-change-async`, ...) loses keys with `?settled` (known-limit
+  `test.fail`s), even `setTimeout 0`: Chromium often runs the frame before the
+  timer. Unit test: `settled-unreported-async-update-loses-keys`.
+- Keys typed after a rejected key but before the revert are removed with it
+  when the app validates the whole text (`"1x2"` is rejected as a whole,
+  the input ends at `"1"`). Not lost keys in the #676 sense (the app rejected
+  them), but visible with fast typing, and with a busy queue it can be
+  everything typed after the rejected key.
+- A re-frame handler that throws: re-frame goes idle without post-event
+  callbacks. Fixed with the 50 ms poll in `reagent.re-frame` (test:
+  `settled-reframe-handler-throws`).
+- IME composition: a rejected composition text is reverted mid-composition,
+  as with the old revert. Could skip checks while composing.
+- Number `:value`s: `"1."` with state `1` is reverted to `"1"` (same as the
+  old revert and React).
+
+**What re-frame could provide (optional):** a public "settled"
+notification, e.g. `(rf/when-idle f)` / `(rf/idle?)`: call `f` once the
+router queue is empty and not running or paused (including after an
+exception purges the queue), right away if it already is. Then the hook
+wouldn't need re-frame's internals. Optional: count `:dispatch-later` and
+in-flight effects it knows about as pending (that moves the revert later,
+never earlier). re-com's `:validation-regex` should call `r/reject-change!`
+(feature-detected) either way.
+
+**Release plan (draft, Juho 2026-12-14):**
+
+- Ship as Reagent 2.1 or 3.0 (#690 is a breaking change either way).
+- With the hook installed, re-com keeps working as well as before: its
+  rejections are reverted again, and keys are only lost where 2.0.1 lost
+  them too (fewer cases, see the table: transforms in the event handler).
+- Reagent provides the re-frame hook itself (done: `reagent.re-frame`),
+  which requires re-frame. Reagent's other namespaces don't require it, so there
+  is no dependency; only apps that use re-frame load it. The CHANGELOG tells
+  re-frame apps to require it and install it on upgrade.
+- The workaround is Reagent's responsibility more than re-frame's, so it
+  lives in Reagent instead of waiting for a re-frame API.
+- Upgrade docs: apps that need old inputs to keep working (rejecting by
+  keeping the state unchanged) opt in with one call:
+  - without re-frame (sync ratoms, re-com without re-frame):
+    `(r/set-input-settled-fn! (fn [done] (done)))`: revert once Reagent's
+    own queues (reactions, renders, before-flush/after-render callbacks) are
+    empty, about 2.0.x's behavior;
+  - with re-frame: `(reagent.re-frame/install!)` (also waits for
+    re-frame's event queue).
+
+  - with their own async queue of changes (`setTimeout`, promises,
+    core.async, a DIY dispatch): neither works, as Reagent can't see that
+    queue. `r/reject-change!` / `r/transform-change!` work with such
+    state only while no hook is installed: the hook reverts every
+    controlled input before the update lands, also ones using
+    reject/transform (measured: 50 ms `setTimeout`, lost keys even at 40 ms
+    between keys, the same as 2.0.1). Decided 2026-12-14 (Juho): Reagent
+    won't try to handle input values stored from a `setTimeout` or an IO
+    callback; the docs say not to do that. Plain `rf/dispatch` is fine,
+    best with reject/transform in `:on-change` matching what the handler
+    stores.
+
+  Without the call nothing runs: no check, no revert (#690).
+
+  Warning for the docs: use the empty fn only if every controlled input's
+  state is updated synchronously in `:on-change` (`reset!`/`swap!` on
+  ratoms or cursors). In a re-frame app it treats every `dispatch` as a
+  rejected change and inputs lose keys like in 2.0.x (the unit tests'
+  stand-in that ignores re-frame's queue fails the no-lost-keys tests). Any
+  hook has the same problem for async updates it doesn't see, e.g. one
+  `setTimeout`-driven input in a re-frame app.
+- A later re-com that rejects inside `:on-change` (`r/reject-change!`)
+  won't need the hook; the docs can say so then. Apps that validate in
+  their own event handlers still do.
+
+Things sorted out for the merge (2026-12-14) and still open:
+
+- Open: the namespace reads re-frame internals (the `EventQueue` deftype's
+  mutable `fsm-state` and `queue`, plus the public post-event callbacks):
+  test it against the re-frame versions apps use, or switch to a public
+  re-frame API if one appears.
+- Done: a handler that throws (50 ms poll while checks wait).
+- Done: tooling. re-frame is a provided dependency in `project.clj`, so
+  builds that compile all of `src/` (lein cljsbuild, codox, cljdoc) find it.
+- Done: naming. `reagent.re-frame/install!`/`uninstall!` (and `settled`, the
+  function it passes), `r/set-input-settled-fn!` public, both marked
+  experimental.
+- Done: the CHANGELOG and `doc/ControlledInputs.md` ("Existing apps:
+  reverting rejected changes") describe the known limit as the trade-off.
+
+**Open questions:**
+
+- Global vs. narrower: to avoid the known limit for inputs that don't use
+  re-frame, the hook could also report, per change, whether `:on-change`
+  dispatched an event (re-frame would track dispatches between a "change
+  start" and "change end" call from Reagent), and Reagent would revert only
+  those. That keeps re-frame handler rejection working and leaves other
+  async inputs as in #690, but no longer reverts re-com-style sync
+  rejection (no dispatch, no ratom change), which needs the re-com fix.
+- Who installs the hook: the app (explicit opt-in, documented with the known
+  limit) or re-frame itself (every re-frame app gets the revert, and the
+  known limit, without asking). Draft plan above: the app, with the
+  namespace from Reagent.
+- Default without a hook stays #690 (no revert). The dev warning still
+  points to `r/reject-change!`; it could also mention the hook.
 
 ### Cursor when on-change moves it to the end
 

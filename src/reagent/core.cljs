@@ -387,8 +387,10 @@
 (defn reject-change!
   "Reject the change that the :on-change of a controlled input is handling:
   puts the value the input had before the change back into it, with the
-  cursor where the change was made. Call it from :on-change of an :input or
-  :textarea with :value and :on-change, with the event:
+  cursor where the change was made (at the same distance from the end of the
+  text). A selected range that the change replaced isn't selected again.
+  Call it from :on-change of an :input or :textarea with :value and
+  :on-change, with the event:
 
   ```cljs
   [:input {:value @state
@@ -400,7 +402,7 @@
   ```
 
   Without it, a change that :on-change doesn't put into the state stays in
-  the input. The value before the change is right also when the state is
+  the input. The value before the change is also right when the state is
   updated later (e.g. re-frame dispatch) and lags behind the input.
 
   Outside such an :on-change it does nothing (and warns in development
@@ -412,9 +414,9 @@
   "Show v in a controlled input instead of the change that its :on-change is
   handling, e.g. the typed text upper-cased or filtered. Writes v into the
   input during :on-change, with the cursor at the same distance from the end
-  of the text, and records it as the value :on-change reported. Call it from
-  :on-change of an :input or :textarea with :value and :on-change, with the
-  event, and put v into the state:
+  of the text, and treats a later render of v as the state catching up. Call
+  it from :on-change of an :input or :textarea with :value and :on-change,
+  with the event, and put v into the state:
 
   ```cljs
   [:input {:value @(rf/subscribe [:code])
@@ -426,10 +428,13 @@
 
   Needed when the state is updated later (e.g. re-frame dispatch): without
   it, the later render of the transformed value looks like a new value from
-  the app and is written over keys typed meanwhile. Also needed when the
+  the app and is written over keystrokes typed meanwhile. Also needed when the
   transformed value equals the current state (e.g. a dropped character), as
   nothing is rendered then. With synchronous state, a transform through the
   state alone works too.
+
+  Don't change the text while an IME composes it
+  ((.. e -nativeEvent -isComposing) is true): that breaks the composition.
 
   Outside such an :on-change it does nothing (and warns in development
   builds)."

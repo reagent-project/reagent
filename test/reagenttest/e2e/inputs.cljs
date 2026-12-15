@@ -46,11 +46,12 @@
 
 (defn controlled-input
   [{:keys [id tag type transform async? delay rerender? style accept? restore?
-           reject-change? transform-change? note known-issue]
+           reject-change? transform-change? skip-composing? note known-issue]
     :or {tag :input transform identity accept? (constantly true)}}]
   (when rerender? @tick)
   (let [v (get @state id "")
-        update! (fn [x] (when (accept? x) (swap! state assoc id (transform x))))]
+        update! (fn [x] (when (accept? x) (swap! state assoc id (transform x))))
+        store! (fn [x] (swap! state assoc id x))]
     [:div {:style {:margin "12px 0"}}
      [:label {:for id :style {:display "inline-block" :width 160}} id]
      [tag {:id id
@@ -63,6 +64,11 @@
            :on-change (fn [e]
                         (let [x (.. e -target -value)]
                           (cond
+                            ;; Changing the text of an IME composition
+                            ;; breaks it: store it as typed, the next change
+                            ;; after the composition transforms it.
+                            (and skip-composing? (.. e -nativeEvent -isComposing))
+                            (if async? (later #(store! x) delay) (store! x))
                             (and reject-change? (not (accept? x)))
                             (r/reject-change! e)
                             transform-change?
@@ -107,7 +113,10 @@
                       "state unchanged, like a rejected change.")}
    {:id "upper-sync" :transform str/upper-case
     :note (str "on-change upper-cases the value. " mid-text
-               "the cursor stays after the new text.")}
+               "the cursor stays after the new text.")
+    :known-issue (str "IME composition text that upper-casing changes (e.g. "
+                      "pinyin letters) breaks the composition. Skip the "
+                      "transform while e.isComposing, as upper-ime-sync does.")}
    {:id "textarea-sync" :tag :textarea
     :note (str mid-text "the new text goes at the cursor.")}
    {:id "textarea-upper-sync" :tag :textarea :transform str/upper-case
@@ -125,6 +134,15 @@
    {:id "ime-sync"
     :note (str "Type with an IME, e.g. Korean (리에이전트) or Chinese pinyin "
                "(ni hao → 你好): no doubled or leftover letters.")}
+   {:id "upper-ime-sync" :transform str/upper-case :skip-composing? true
+    :note (str "on-change upper-cases the value, except while an IME "
+               "composes (e.isComposing): type pinyin (ni hao → 你好), no "
+               "leftover letters. Without the check (upper-sync), the "
+               "composition breaks.")}
+   {:id "upper-ime-transform-change-async" :async? true :transform str/upper-case
+    :transform-change? true :skip-composing? true
+    :note (str "Same as upper-ime-sync, with r/transform-change! and the "
+               "state updated on a later tick.")}
    {:id "ime-async" :async? true
     :note (str "on-change updates the state on a later tick, like re-frame "
                "dispatch. Type with an IME: no doubled or leftover letters.")}

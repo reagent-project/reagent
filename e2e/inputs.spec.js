@@ -120,6 +120,23 @@ test.describe('IME composition (#587)', () => {
       await expectValue(page, id, chineseWord);
     });
   }
+
+  // on-change that transforms the value skips the transform while composing
+  // (e.isComposing): the next key after the composition is transformed.
+  for (const id of ['upper-ime-sync', 'upper-ime-transform-change-async']) {
+    test(`Chinese pinyin, transform skipped while composing, ${id}`, async ({ page }) => {
+      await compose(page, id, pinyin);
+      await page.keyboard.type('a');
+      await expectValue(page, id, chineseWord + 'A');
+    });
+  }
+
+  // KNOWN ISSUE: transforming the composition text (upper-casing pinyin
+  // letters) breaks the composition, e.g. "NNINI HNI HANI HAO你好...".
+  test.fail('Chinese pinyin, transform while composing, upper-sync', async ({ page }) => {
+    await compose(page, 'upper-sync', pinyin);
+    await expectValue(page, 'upper-sync', chineseWord);
+  });
 });
 
 // #595: when the text overflows a narrow input, the caret (end of text) must

@@ -705,6 +705,28 @@
           (r/flush)
           (is (= "1" (.-value node)) "new value from the app is written"))))))
 
+(u/deftest ^:dom controlled-input-on-blur
+  ;; Reagent wraps :on-blur of a controlled input; the wrapper calls the
+  ;; :on-blur of the latest render.
+  (let [state (r/atom "")
+        label (r/atom :first)
+        blurs (atom [])
+        c (fn []
+            (let [l @label]
+              [:input {:type "text"
+                       :value @state
+                       :on-change #(reset! state (.. % -target -value))
+                       :on-blur #(swap! blurs conj l)}]))]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (.blur node)
+          (reset! label :second)
+          (r/flush)
+          (.focus node)
+          (.blur node)
+          (is (= [:first :second] @blurs)))))))
+
 (u/deftest ^:dom async-on-change-transform-change
   ;; Async state with r/transform-change!: renders of transformed values that
   ;; lag behind the input aren't written over keys typed since (without it,
@@ -988,3 +1010,43 @@
           (r/flush)
           (is (= 132 @state))
           (is (= "132" (.-value node))))))))
+
+(defn- type-then-clear!
+  "With state that lags behind: the user types a value that ends in \"\" (a
+  Backspace over all text), then \"hi\", and the app clears the state after
+  the queued updates (e.g. an Enter handler). With rendered-x?, \"x\" was
+  rendered before, so the clear renders a new value; otherwise the clear
+  renders the same value as the last render."
+  [node state process! rendered-x?]
+  (type-text! node "x")
+  (when rendered-x?
+    (process!)
+    (r/flush))
+  (.setSelectionRange node 0 1)
+  (type-text! node "")
+  (type-text! node "h")
+  (type-text! node "i")
+  (r/flush)
+  (process!)
+  (reset! state "")
+  (r/flush))
+
+(u/deftest ^:dom async-on-change-clear-to-earlier-typed-value
+  ;; KNOWN LIMIT (asserts the bad behavior): while the state lags behind, a
+  ;; new value from the app that equals a value typed earlier looks like the
+  ;; state catching up, so it isn't written: it can't be told apart from a
+  ;; lagging render of the earlier "": Reagent sees the same values.
+  (letfn [(run [rendered-x?]
+            (let [[state dispatch! process!] (async-state "")
+                  c (fn []
+                      [:input {:type "text"
+                               :value @state
+                               :on-change #(dispatch! (.. % -target -value))}])]
+              (with-focused-input [c]
+                (fn [node]
+                  (type-then-clear! node state process! rendered-x?)
+                  (is (= "" @state))
+                  (is (= "hi" (.-value node)) "the clear isn't written")))))]
+    (u/async
+      (p/do (run false)
+            (run true)))))
