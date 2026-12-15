@@ -28,6 +28,9 @@
   `setTimeout` first. A render that doesn't change the value (e.g. a parent
   re-rendering while the user types) is ignored too while the state lags
   behind.
+- Document that ratom derefs inside render props (e.g. a Context `Consumer`
+  child function) are not tracked, and how to work around it.
+  [#371](https://github.com/reagent-project/reagent/issues/371)
   [#676](https://github.com/reagent-project/reagent/issues/676)
 - Fix controlled inputs in React StrictMode (development builds): after
   StrictMode's simulated unmount and remount, the first change that

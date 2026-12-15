@@ -399,6 +399,63 @@ add the elements to the parent, as above.
 
 The same applies to the functions given to `track` and `reaction`.
 
+### Derefs in render props (functions React calls later)
+
+Some React components take a function that they call to render part of their
+content, a "render prop". The child function of a Context `Consumer` is a
+common example:
+
+```clojure
+(def state (r/atom "initial"))
+
+;; Doesn't update when state changes
+(defn show-state []
+  [:> Consumer {}
+   (fn [v]
+     (r/as-element [:div v " " @state]))])
+```
+
+React calls the function later, while rendering `Consumer`, after the
+`show-state` render function has already returned. The deref isn't inside any
+component's reactive context, so it isn't recorded: neither `show-state` nor
+the `div` re-renders when `state` changes. This applies to any function given
+to a React component that it calls to render something, whatever the prop is
+called (`:children`, `:render`, `:renderItem`...).
+
+Fix it by making sure the deref runs in some Reagent component's render
+function:
+
+```clojure
+;; 1. Deref in the render function, before the render prop is created
+(defn show-state []
+  (let [s @state]
+    [:> Consumer {}
+     (fn [v]
+       (r/as-element [:div v " " s]))]))
+
+;; 2. Render a Reagent component from the render prop, and deref there.
+;;    The component has its own reactive context, and only it re-renders
+;;    when state changes.
+(defn state-view [v]
+  [:div v " " @state])
+
+(defn show-state []
+  [:> Consumer {}
+   (fn [v]
+     (r/as-element [state-view v]))])
+```
+
+For Context specifically, the `useContext` hook avoids the render prop
+altogether (see [Context](ReactFeatures.md#context)):
+
+```clojure
+(defn show-state []
+  (let [v (react/useContext my-context)]
+    [:div v " " @state]))
+
+;; Use with [:f> show-state], or with the function components compiler
+```
+
 ### Conditional derefs in reactions
 
 A reaction (or track) only depends on what it dereferenced the last time it
