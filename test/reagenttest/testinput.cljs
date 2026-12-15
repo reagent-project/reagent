@@ -492,3 +492,101 @@
               (change-check!)
               (is (= "abcd" @state (.-value node)) "no lost keys")
               (is (= [] @writes)))))))))
+
+;;; A :value that isn't a string
+;;
+;; E.g. a parsed number. The DOM has strings, so values are compared as the
+;; DOM would show them.
+
+(u/deftest ^:dom async-on-change-number-value-lagging-state
+  ;; The pending values are the typed strings: the rendered number 1 has to
+  ;; be found among ["1" "12"], or the lagging render is taken for a new
+  ;; value from the app and written over the newer text (lost keys).
+  (let [[state dispatch! process!] (async-state nil)
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change #(dispatch! (js/parseInt (.. % -target -value) 10))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (let [writes (spy-writes! node)]
+            (type-text! node "1")
+            (type-text! node "2")
+            ;; Only the update for "1" lands before the render.
+            (reset! state 1)
+            (r/flush)
+            (is (= "12" (.-value node)) "lagging 1 isn't written over 12")
+            (type-text! node "3")
+            (process!)
+            (r/flush)
+            (p/do
+              (change-check!)
+              (is (= 123 @state))
+              (is (= "123" (.-value node)) "no lost keys")
+              (is (= [] @writes) "nothing written"))))))))
+
+(u/deftest ^:dom sync-number-value-no-writes
+  ;; The rendered number equals the typed text: nothing to write.
+  (let [state (r/atom nil)
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change #(reset! state (js/parseInt (.. % -target -value) 10))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (let [writes (spy-writes! node)]
+            (type-keys! node "12" r/flush)
+            (p/do
+              (change-check!)
+              (is (= 12 @state))
+              (is (= "12" (.-value node)))
+              (is (= [] @writes) "state equal to the typed text isn't written"))))))))
+
+(u/deftest ^:dom number-value-new-value-keeps-cursor
+  ;; A new value from the app is written, and the cursor keeps its distance
+  ;; from the end, like with a string value.
+  (let [state (r/atom 1234)
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change #(reset! state (js/parseInt (.. % -target -value) 10))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (is (= "1234" (.-value node)))
+          (set-cursor! node 2)
+          (reset! state 91234)
+          (r/flush)
+          (is (= "91234" (.-value node)))
+          (is (= 3 (.-selectionStart node)) "cursor keeps its distance from the end")
+          (reset! state nil)
+          (r/flush)
+          (is (= "" (.-value node)) "nil is the empty string"))))))
+
+(u/deftest ^:dom number-value-rejects-key
+  ;; on-change keeps the state unchanged: the rendered number is restored,
+  ;; with the cursor where the key was typed, like with a string value.
+  (let [state (r/atom 12)
+        c (fn []
+            [:input {:type "text"
+                     :value @state
+                     :on-change (fn [e]
+                                  (let [v (.. e -target -value)]
+                                    (when (re-matches #"\d*" v)
+                                      (reset! state (js/parseInt v 10)))))}])]
+    (u/async
+      (with-focused-input [c]
+        (fn [node]
+          (set-cursor! node 1)
+          (type-text! node "x")
+          (p/do
+            (change-check!)
+            (is (= 12 @state))
+            (is (= "12" (.-value node)) "restored")
+            (is (= 1 (.-selectionStart node)) "cursor stays where the key was typed")
+            (type-text! node "3")
+            (change-check!)
+            (is (= 132 @state))
+            (is (= "132" (.-value node)))))))))

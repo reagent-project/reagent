@@ -57,9 +57,7 @@
 (defn input-node-set-value
   [node rendered-value dom-value ^clj component {:keys [on-write]}]
   (if (or (not (and (identical? node (get-true-active-element))
-                    (has-selection-api? (.-type node))
-                    (string? rendered-value)
-                    (string? dom-value)))
+                    (has-selection-api? (.-type node))))
           *force-set-dom-value*)
     ;; just set the value, no need to worry about a cursor
     (do
@@ -173,7 +171,13 @@
              (.hasOwnProperty jsprops "onChange")
              (.hasOwnProperty jsprops "value"))
     (let [v (.-value jsprops)
-          value (if (nil? v) "" v)
+          ;; The value as the DOM has it, i.e. what React would write to the
+          ;; node for it: the typed values it is compared with are strings,
+          ;; and a :value doesn't need to be one (e.g. a parsed number).
+          value (cond
+                  (string? v) v
+                  (nil? v) ""
+                  :else (str v))
           on-change (.-onChange jsprops)
           original-ref-fn (.-ref jsprops)]
       (when-not (.-cljsInputLive this)
@@ -201,7 +205,8 @@
                   (set! (.-inputEl this) el)))))
       (set! (.-cljsRenderedValue this) value)
       (js-delete jsprops "value")
-      (set! (.-defaultValue jsprops) value)
+      ;; React converts the initial value itself.
+      (set! (.-defaultValue jsprops) (if (nil? v) "" v))
       (set! (.-onChange jsprops) #(input-handle-change this on-change %))
       (set! (.-ref jsprops) (.-reagentRefFn this)))))
 
