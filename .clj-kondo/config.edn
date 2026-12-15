@@ -2,6 +2,7 @@
            reagent.core/defc clojure.core/defn
            reagenttest.utils/deftest clojure.test/deftest
            reagenttest.utils/with-render clojure.core/let
+           reagenttest.testwithlet/generated-with-let clojure.core/let
            shadow.cljs.modern/defclass clj-kondo.lint-as/def-catch-all}
  :linters {:unused-binding {:level :off}
            :missing-else-branch {:level :off}

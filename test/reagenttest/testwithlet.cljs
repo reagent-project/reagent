@@ -3,7 +3,8 @@
             [reagent.ratom :as rv]
             [reagent.debug :as d]
             [reagent.core :as r :refer [flush track track! dispose!] :refer-macros [with-let]]
-            [clojure.walk :as w]))
+            [clojure.walk :as w])
+  (:require-macros [reagenttest.testwithlet :refer [generated-with-let]]))
 
 ;; Test code generated from with-let macro
 ;; https://github.com/reagent-project/reagent/issues/420
@@ -297,3 +298,35 @@
     (swap! x inc)
     (flush)
     (is (= "Hello there" @err))))
+
+(deftest with-let-generated-finally
+  ;; generated-with-let (testwithlet.clj) builds the finally clause with
+  ;; syntax-quote, so with-let gets it as a seq, not a list. with-let used to
+  ;; check list?, so it didn't recognize the clause and left (finally ...) in
+  ;; the body. That compiled to a call to an undeclared var `finally`: every
+  ;; run of the body evaluated the argument (swap! n2 inc) and then threw a
+  ;; TypeError calling the undefined function.
+  ;;
+  ;; n1 counts binding evaluations and n2 finally runs. Outside a reactive
+  ;; context the finally clause runs right after the body. Inside one
+  ;; (track!) it runs only when the context is disposed, not on re-runs.
+  (let [runs (running)
+        n1 (atom 0)
+        n2 (atom 0)
+        a (r/atom 1)
+        f1 (fn []
+             (generated-with-let [v (swap! n1 inc)]
+               [@a v]
+               (swap! n2 inc)))]
+    (is (= [1 1] (f1)))
+    (is (= [1 1] [@n1 @n2]))
+    (let [t (track! (fn [] @(track f1)))]
+      (is (= [1 2] @t))
+      (is (= [2 1] [@n1 @n2]))
+      (swap! a inc)
+      (flush)
+      (is (= [2 2] @t))
+      (is (= [2 1] [@n1 @n2]))
+      (dispose! t)
+      (is (= [2 2] [@n1 @n2])))
+    (is (= runs (running)))))

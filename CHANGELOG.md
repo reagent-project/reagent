@@ -13,6 +13,8 @@
   by searching the arrays (or, for many atoms, with JS `Set`s) instead of
   with persistent sets. 2.5–12x faster in the `reactions-update` benchmark
   in Chromium and Firefox.
+- Fix `with-let` not recognizing a `(finally ...)` clause that another macro
+  generated (a seq, not a list): it was compiled as part of the body.
 - Fix `run!` and other `:auto-run true` reactions running twice for one
   change when they deref both an atom and a reaction of that atom (the second
   run nested inside the first). A reaction is no longer notified of a change
