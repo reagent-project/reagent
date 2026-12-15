@@ -298,14 +298,50 @@ If you need to add static methods or properties, you need to modify `create-clas
 you just need to provide fallbacks for some components from JS libs
 which use suspending.
 
-In React 19 suspending a component should be easy with `React.use` function.
+In React 19, a component suspends with `React.use`: it takes a Promise, and
+returns its value once it has resolved. Until then, React shows the nearest
+Suspense fallback, and if the Promise is rejected, the nearest error
+boundary. `React.use` can only be called in function components, e.g.
+components defined with `r/defc`.
 
-In React 18 you need to throw an Promise to suspend a component (seems like
-this isn't recommended by React docs though). You need to take some care
-to now throw multiple times(?) and always return the same Promise object
-when the loading in in progress(?). When promise is resolved, the component
-is re-rendered automatically, so the result doesn't need to be stored
-in a RAtom (or state hook.)
+The Promise must stay the same between renders: a new Promise created during
+render would suspend again on every render. One way is to keep it in a ratom,
+and replace it when other data should be shown:
+
+```cljs
+(defn fetch-user [id]
+  (-> (js/fetch (str "/api/users/" id))
+      (.then (fn [res] (.json res)))))
+
+(defonce user (r/atom (fetch-user 1))) ; Promise for the shown user
+
+(defn show-user! [id]
+  (reset! user (fetch-user id)))
+
+(r/defc user-view []
+  (let [data (react/use (hooks/use-deferred-value @user))]
+    [:p (.-name data)]))
+
+(defn user-page []
+  [:<>
+   [:button {:on-click #(show-user! 2)} "Next user"]
+   [:> react/Suspense {:fallback (r/as-element [:p "Loading..."])}
+    [user-view]]])
+```
+
+The component always uses the newest Promise, so a response to an earlier
+request arriving late is ignored. To create the Promise automatically when
+other ratoms change, see [`track!`](ManagingState.md#the-track-function-1) and
+[Asynchronous data](ManagingState.md#asynchronous-data). Ratom changes aren't React transitions,
+so without `hooks/use-deferred-value` (`reagent.hooks`, React
+`useDeferredValue`) a new Promise would suspend the component
+again and replace the shown user with the fallback. With it, React keeps
+showing the previous user until the new one has loaded.
+
+In React 18 there is no `React.use`, and a component suspends by throwing a
+Promise (not recommended by React docs). It needs to throw the same Promise
+object while loading is in progress. When the Promise resolves, the
+component is re-rendered automatically:
 
 ```cljs
 (def data #js {:current nil})
@@ -318,8 +354,6 @@ in a RAtom (or state hook.)
 
 (defn slow-component []
   (when (nil? (.-current data))
-    ;; React 18, in 19 react/use replaces throwing Promises to suspend
-    ;; a component.
     (throw slow-data-request))
   [:div (.-current data)])
 
