@@ -11,6 +11,15 @@
 (declare ^:dynamic *ratom-context*)
 (defonce ^boolean debug false)
 (defonce ^:private generation 0)
+;; Incremented when a reaction starts running and when a ratom or reaction
+;; changes. A change older than a reaction's current or last run was already
+;; seen by that run, see Reaction _handle-change. RAtom and Reaction must set
+;; changedAt wherever they notify watches, or a stale changedAt would hide the
+;; change from watchers that ran after it.
+(defonce ^:private clock 0)
+
+(defn- tick! [] (set! clock (inc clock)))
+
 (defonce ^:private -running (clojure.core/atom 0))
 
 (defn ^boolean reactive? []
@@ -50,6 +59,7 @@
   the reaction is also added to the list of watches on each ratoms f derefs."
   [f ^clj r]
   (set! (.-captured r) nil)
+  (set! (.-runAt r) (tick!))
   (when (dev?)
     (set! (.-ratomGeneration r) (set! generation (inc generation))))
   (let [res (in-context r f)
@@ -86,21 +96,28 @@
     (set! (.-watches this) (check-watches w (dissoc w key)))
     (set! (.-watchesArr this) nil)))
 
-(defn- notify-w [^clj this old new]
-  (let [w (.-watchesArr this)
-        a (if (nil? w)
-            ;; Copy watches to array for speed
-            (->> (.-watches this)
-                 (reduce-kv #(doto %1 (.push %2) (.push %3)) #js[])
-                 (set! (.-watchesArr this)))
-            w)
-        len (alength a)]
-    (loop [i 0]
-      (when (< i len)
-        (let [k (aget a i)
-              f (aget a (inc i))]
-          (f k this old new))
-        (recur (+ 2 i))))))
+;; RAtom and Reaction set changedAt (tick!) before calling this, see clock.
+;; It isn't set here because RCursor and Wrapper also notify through this, and
+;; reactions never watch them (their -deref doesn't register them with
+;; notify-deref-watcher!; a cursor's inner Reaction is registered instead), so
+;; nothing reads changedAt on them.
+(defn- notify-w
+  ([this old new] (notify-w this old new nil))
+  ([^clj this old new skip]
+   (let [w (.-watchesArr this)
+         a (if (nil? w)
+             ;; Copy watches to array for speed
+             (->> (.-watches this)
+                  (reduce-kv #(doto %1 (.push %2) (.push %3)) #js[])
+                  (set! (.-watchesArr this)))
+             w)
+         len (alength a)]
+     (loop [i 0]
+       (when (< i len)
+         (let [k (aget a i)]
+           (when-not (identical? k skip)
+             ((aget a (inc i)) k this old new)))
+         (recur (+ 2 i)))))))
 
 (defn- pr-atom [a writer opts s v]
   (-write writer (str "#object[reagent.ratom." s " "))
@@ -122,7 +139,8 @@
 
 (defprotocol IReactiveAtom)
 
-(deftype RAtom [^:mutable state meta validator ^:mutable watches]
+(deftype RAtom [^:mutable state meta validator ^:mutable watches
+                ^:mutable changedAt]
   IAtom
   IReactiveAtom
 
@@ -141,6 +159,7 @@
     (let [old-value state]
       (set! state new-value)
       (when-not (nil? watches)
+        (set! changedAt (tick!))
         (notify-w a old-value new-value))
       new-value))
 
@@ -151,7 +170,7 @@
   (-swap! [a f x y more] (-reset! a (apply f state x y more)))
 
   IWithMeta
-  (-with-meta [_ new-meta] (RAtom. state new-meta validator watches))
+  (-with-meta [_ new-meta] (RAtom. state new-meta validator watches changedAt))
 
   IMeta
   (-meta [_] meta)
@@ -160,7 +179,9 @@
   (-pr-writer [a w opts] (pr-atom a w opts "RAtom" {:val (-deref a)}))
 
   IWatchable
-  (-notify-watches [this old new] (notify-w this old new))
+  (-notify-watches [this old new]
+    (set! changedAt (tick!))
+    (notify-w this old new))
   (-add-watch [this key f]        (add-w this key f))
   (-remove-watch [this key]       (remove-w this key))
 
@@ -169,8 +190,8 @@
 
 (defn atom
   "Like clojure.core/atom, except that it keeps track of derefs."
-  ([x] (->RAtom x nil nil nil))
-  ([x & {:keys [meta validator]}] (->RAtom x meta validator nil)))
+  ([x] (->RAtom x nil nil nil 0))
+  ([x & {:keys [meta validator]}] (->RAtom x meta validator nil 0)))
 
 ;;; track
 
@@ -355,20 +376,24 @@
 ;; Fields of a Reaction javascript object
 ;; - auto_run
 ;; - captured
+;; - changedAt
 ;; - caught
 ;; - f
 ;; - ratomGeneration
+;; - runAt
 ;; - state
 ;; - watches
 ;; - watching
 (deftype Reaction [f ^:mutable state ^:mutable ^boolean dirty? ^boolean nocache?
                    ^:mutable watching ^:mutable watches ^:mutable auto-run
-                   ^:mutable caught]
+                   ^:mutable caught ^:mutable runAt ^:mutable changedAt]
   IAtom
   IReactiveAtom
 
   IWatchable
-  (-notify-watches [this old new] (notify-w this old new))
+  (-notify-watches [this old new]
+    (set! changedAt (tick!))
+    (notify-w this old new))
   (-add-watch [this key f]        (add-w this key f))
   (-remove-watch [this key]
     (let [was-empty (empty? watches)]
@@ -384,6 +409,7 @@
     (let [oldval state]
       (set! state newval)
       (.on-set a oldval newval)
+      (set! changedAt (tick!))
       (notify-w a oldval newval)
       newval))
 
@@ -400,7 +426,11 @@
 
   (_handle-change [this sender oldval newval]
     (when-not (or (identical? oldval newval)
-                  dirty?)
+                  dirty?
+                  ;; This reaction started its current or last run after
+                  ;; the change, so it saw newval. changedAt is undefined
+                  ;; for senders that don't set it, which never compares <.
+                  (< (.-changedAt ^clj sender) runAt))
       (if (nil? auto-run)
         (do
           (set! dirty? true)
@@ -460,6 +490,10 @@
         (set! dirty? false))))
 
   (_run [this check]
+    (._run-skip this check nil))
+
+  ;; Like _run, but doesn't notify the watch keyed by skip (see -deref).
+  (_run-skip [this check skip]
     (let [oldstate state
           res (if check
                 (._try-capture this f)
@@ -470,7 +504,8 @@
         ;; they are likely to produce new data structures.
         (when-not (or (nil? watches)
                       (= oldstate res))
-          (notify-w this oldstate res)))
+          (set! changedAt (tick!))
+          (notify-w this oldstate res skip)))
       res))
 
   (_set-opts [this {:keys [auto-run on-set on-dispose no-cache]}]
@@ -500,11 +535,19 @@
           (let [oldstate state]
             (set! state (f))
             (when-not (or (nil? watches) (= oldstate state))
+              (set! changedAt (tick!))
               (notify-w this oldstate state))))
-        (do
+        (let [ctx *ratom-context*
+              ;; The reaction derefing this one gets the new value from this
+              ;; deref, so it needn't be notified of the change, unless it
+              ;; already derefed this one earlier in the same run.
+              skip (when (and dirty? (some? ctx))
+                     (let [c (.-captured ^clj ctx)]
+                       (when (or (nil? c) (== -1 (.indexOf c this)))
+                         ctx)))]
           (notify-deref-watcher! this)
           (when dirty?
-            (._run this false)))))
+            (._run-skip this false skip)))))
     state)
 
   IDisposable
@@ -559,7 +602,7 @@
   - :on-set - runs when reaction value is updated, before notifying watchers.
   - :on-dispose - runs when the reaction is disposed."
   [f & {:keys [auto-run on-set on-dispose]}]
-  (let [reaction (->Reaction f nil true false nil nil nil nil)]
+  (let [reaction (->Reaction f nil true false nil nil nil nil 0 0)]
     (._set-opts reaction {:auto-run auto-run
                           :on-set on-set
                           :on-dispose on-dispose})
