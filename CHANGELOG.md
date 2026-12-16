@@ -61,6 +61,10 @@ separately.
 - Fix `r/flush` skipping the frame's renders and `after-render` fns when a
   `run!` throws in it.
   [#734](https://github.com/reagent-project/reagent/pull/734)
+- Fix a `run!` that throws in the ratom flush dropping the reactions queued
+  after it: they stayed dirty and ignored later changes. They now run in the
+  next flush.
+  [#731](https://github.com/reagent-project/reagent/issues/731)
 - Fix `reactify-component` with the function components compiler: it now
   returns a function component, so hooks work.
   [#548](https://github.com/reagent-project/reagent/issues/548)

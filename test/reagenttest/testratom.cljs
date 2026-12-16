@@ -272,6 +272,46 @@
     (dispose t)
     (is (= runs (running)))))
 
+(deftest flush-requeues-rest-when-run-throws
+  ;; https://github.com/reagent-project/reagent/issues/731
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction (* 10 @x))
+        b (reaction (inc @x))
+        t (run! (when (= 10 @a) (throw (js/Error. "boom"))))
+        seen (atom [])
+        o (run! (swap! seen conj @b))]
+    (swap! x inc)
+    (is (thrown-with-msg? js/Error #"boom" (r/flush)))
+    (r/flush)
+    (is (= [1 2] @seen) "b runs in the next flush")
+    (swap! x inc)
+    (r/flush)
+    (is (= [1 2 3] @seen) "b runs on the next change")
+    (dispose t)
+    (dispose o)
+    (is (= runs (running)))))
+
+(deftest flush-throws-each-error-in-turn
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction (* 10 @x))
+        b (reaction (inc @x))
+        c (reaction (- @x))
+        t1 (run! (when (= 10 @a) (throw (js/Error. "first"))))
+        t2 (run! (when (= 2 @b) (throw (js/Error. "second"))))
+        seen (atom [])
+        o (run! (swap! seen conj @c))]
+    (swap! x inc)
+    (is (thrown-with-msg? js/Error #"first" (r/flush)))
+    (is (thrown-with-msg? js/Error #"second" (r/flush)))
+    (r/flush)
+    (is (= [0 -1] @seen))
+    (dispose t1)
+    (dispose t2)
+    (dispose o)
+    (is (= runs (running)))))
+
 (deftest test-from-reflex
   (let [runs (running)]
     (let [!counter (rv/atom 0)

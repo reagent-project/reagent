@@ -601,6 +601,16 @@
   IHash
   (-hash [this] (goog/getUid this)))
 
+(defn- requeue-rest!
+  "Puts the reactions in q from index i on back in front of the queue. They
+  are still dirty, so they would ignore later changes if dropped."
+  [^js q i]
+  (let [left (.slice q i)]
+    (if (nil? rea-queue)
+      (do (set! rea-queue left)
+          (batch/schedule))
+      (set! rea-queue (.concat left rea-queue)))))
+
 (defn flush! []
   (loop []
     (let [q rea-queue]
@@ -608,7 +618,12 @@
         (set! rea-queue nil)
         (dotimes [i (alength q)]
           (let [^Reaction r (aget q i)]
-            (._queued-run r)))
+            (try
+              (._queued-run r)
+              (catch :default e
+                ;; A run! watching r threw. The rest run in the next flush.
+                (requeue-rest! q (inc i))
+                (throw e)))))
         (recur)))))
 
 (set! batch/ratom-flush flush!)
