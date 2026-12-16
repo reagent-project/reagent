@@ -48,9 +48,12 @@
 ;;   One that throws doesn't stop the others; the first error is thrown
 ;;   after them, from swap!, flush! or the outermost run.
 ;; - If an exception skipped all of those, the flush batch/schedule asked
-;;   for when the first one was deferred runs them.
+;;   for when the first one was deferred runs them. A flush! that ends with
+;;   deferred runs left asks for another.
 ;; A run! that throws while running synchronously throws out of the
-;; notification, and the atom's later watches aren't notified, as before.
+;; notification, and the atom's later watches aren't notified. That is a
+;; known gap, the same as before these rules: see
+;; https://github.com/reagent-project/reagent/issues/731
 
 (defonce ^:private -running (clojure.core/atom 0))
 
@@ -901,7 +904,13 @@
                       err
                       (recur err))))
                 (finally
-                  (set! propagating (dec propagating))))]
+                  (set! propagating (dec propagating))
+                  ;; Deferred runs are left when an exception ended this
+                  ;; flush before them (or a reaction is running, and they
+                  ;; run after it). This may have been the frame scheduled
+                  ;; for them, so ask for another.
+                  (when (some? pending-runs)
+                    (batch/schedule))))]
       (when (some? err)
         (throw err)))))
 

@@ -3,6 +3,7 @@
             [reagent.ratom :as rv :refer-macros [run! reaction]]
             [reagent.debug :as debug :refer-macros [dbg dev?]]
             [reagent.core :as r]
+            [reagent.impl.batching :as batch]
             [goog.object :as gobj]))
 
 (defn fixture [f]
@@ -307,8 +308,10 @@
 
 (deftest throwing-auto-run-during-notification
   ;; An exception from a run! running inside an atom's notification is
-  ;; thrown out of swap!, and the atom's later watches aren't notified of
-  ;; that change. Later changes reach them again.
+  ;; thrown out of swap!. Later changes reach the atom's watches again.
+  ;; The atom's later watches aren't notified of the change that threw:
+  ;; that isn't intended, it's what master does too, see
+  ;; https://github.com/reagent-project/reagent/issues/731
   (let [runs (running)
         x (rv/atom 0)
         t (run! (when (= 1 @x) (throw (js/Error. "boom"))))
@@ -316,7 +319,7 @@
         r (run! (swap! seen conj @x))]
     (is (thrown-with-msg? js/Error #"boom" (swap! x inc)))
     (r/flush)
-    (is (= [0] @seen) "r isn't notified of the change that threw")
+    (is (= [0] @seen) "r isn't notified of the change that threw (#731)")
     (swap! x inc)
     (r/flush)
     (is (= [0 2] @seen))
@@ -771,6 +774,37 @@
     (is (= [1] @seen))
     (r/flush)
     (is (= [1 2] @seen))
+    (dispose z)
+    (dispose o)
+    (is (= runs (running)))))
+
+;; Like the above, but the frame scheduled for the deferred run fails too,
+;; before it gets to the deferred runs: a's change runs t, which throws out
+;; of the flush. Another frame is scheduled, so o doesn't wait for some
+;; unrelated change.
+(deftest deferred-run-skipped-by-a-failing-flush-is-scheduled-again
+  (let [runs (running)
+        ^clj queue batch/render-queue
+        x (rv/atom 0)
+        seen (atom [])
+        bh (atom nil)
+        a (reaction (* 10 @x))
+        t (run! (when (= 10 @a) (throw (js/Error. "t"))))
+        z (run! (let [v @x]
+                  (when (pos? v) @@bh)
+                  (when (= v 1) (throw (js/Error. "z")))))
+        b (reaction (inc @x))
+        _ (reset! bh b)
+        o (run! (swap! seen conj @b))]
+    (is (thrown-with-msg? js/Error #"z" (swap! x inc)))
+    (is (= [1] @seen) "o is deferred")
+    ;; The frame
+    (is (thrown-with-msg? js/Error #"t" (.run-queues queue)))
+    (is (= [1] @seen) "the flush threw before the deferred runs")
+    (is (true? (.-scheduled? queue)) "another frame is scheduled")
+    (r/flush)
+    (is (= [1 2] @seen))
+    (dispose t)
     (dispose z)
     (dispose o)
     (is (= runs (running)))))
