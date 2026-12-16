@@ -2,7 +2,8 @@
   (:require [clojure.test :as t :refer-macros [is deftest testing]]
             [reagent.ratom :as rv :refer-macros [run! reaction]]
             [reagent.debug :as debug :refer-macros [dbg dev?]]
-            [reagent.core :as r]))
+            [reagent.core :as r]
+            [goog.object :as gobj]))
 
 (defn fixture [f]
   (r/flush)
@@ -242,6 +243,136 @@
         (dispose r)))
     (is (= runs (running)))))
 
+;; https://github.com/reagent-project/reagent/issues/568
+;; z derefs b only when x > 0. When it starts to, the watch of a (b's
+;; dependency) on x is added after z's, so a change to x marks z dirty first.
+(deftest reaction-derefs-clean-reaction-with-dirty-dependency
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction (+ @x 10))
+        b (reaction (- @a 10))
+        seen (atom [])
+        z (reaction (let [xv @x]
+                      (if (pos? xv)
+                        (let [bv @b]
+                          (swap! seen conj [xv bv])
+                          (+ xv bv))
+                        xv)))
+        r (run! @z)]
+    (swap! x inc)
+    (r/flush)
+    (is (= 2 @z))
+    (swap! x inc)
+    (r/flush)
+    (is (= 4 @z))
+    (is (= [[1 1] [2 2]] @seen) "z never sees a stale b")
+    (dispose r)
+    (is (= runs (running)))))
+
+(deftest auto-run-derefs-clean-reaction-with-dirty-dependency
+  ;; Same as above, but the auto-run reaction runs synchronously when x
+  ;; changes, before x has notified a.
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction (+ @x 10))
+        b (reaction (- @a 10))
+        seen (atom [])
+        r (run! (let [xv @x]
+                  (when (pos? xv)
+                    (swap! seen conj [xv @b]))))]
+    (swap! x inc)
+    (is (= [[1 1]] @seen))
+    (swap! x inc)
+    (is (= [[1 1] [2 2]] @seen) "runs once, synchronously, with b up to date")
+    (r/flush)
+    (is (= [[1 1] [2 2]] @seen))
+    (dispose r)
+    (is (= runs (running)))))
+
+(deftest deref-before-flush-sees-queued-change
+  ;; Between a change and the flush, a reaction whose dependency is queued
+  ;; is clean but stale; a reactive deref (that doesn't flush first, unlike
+  ;; run!) brings it up to date.
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction (+ @x 10))
+        b (reaction (- @a 10))
+        r1 (run! @b)]
+    (swap! x inc)
+    (is (= [1 true] (rv/check-derefs #(deref b))))
+    (r/flush)
+    (is (= 1 @b))
+    (dispose r1)
+    (is (= runs (running)))))
+
+(deftest throwing-auto-run-during-notification
+  ;; An exception from a run! running inside an atom's notification is
+  ;; thrown out of swap!, and the atom's later watches aren't notified of
+  ;; that change. Later changes reach them again.
+  (let [runs (running)
+        x (rv/atom 0)
+        t (run! (when (= 1 @x) (throw (js/Error. "boom"))))
+        seen (atom [])
+        r (run! (swap! seen conj @x))]
+    (is (thrown-with-msg? js/Error #"boom" (swap! x inc)))
+    (r/flush)
+    (is (= [0] @seen) "r isn't notified of the change that threw")
+    (swap! x inc)
+    (r/flush)
+    (is (= [0 2] @seen))
+    (dispose t)
+    (dispose r)
+    (is (= runs (running)))))
+
+(deftest refreshed-auto-run-dependency-doesnt-rerun-derefer-inside-its-run
+  ;; o derefs ar, a run! of a. Bringing ar up to date runs a, which runs ar
+  ;; (auto-run), which notifies o while o is still running. o hasn't derefed
+  ;; ar yet in this run, so it gets the new value from the deref and mustn't
+  ;; run again nested inside itself.
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction @x)
+        ar (run! (inc @a))
+        seen (atom [])
+        depth (atom 0)
+        max-depth (atom 0)
+        o (run! (swap! depth inc)
+                (swap! max-depth max @depth)
+                (let [xv @x]
+                  (when (pos? xv)
+                    (swap! seen conj [xv @ar])))
+                (swap! depth dec))]
+    (swap! x inc)
+    (swap! x inc)
+    (r/flush)
+    (is (= [[1 2] [2 3]] @seen) "one run per change, with ar up to date")
+    (is (= 1 @max-depth) "o never runs inside its own run")
+    (dispose o)
+    (dispose ar)
+    (is (= runs (running)))))
+
+(deftest reaction-with-caught-error-refreshes-before-rethrowing
+  ;; e threw for the previous value of m. When x changes, o runs before m
+  ;; does: e is clean and holds the old error, but m (and so e) has
+  ;; recovered, so o must get the new value, not the old error.
+  (let [runs (running)
+        x (rv/atom 0)
+        m (reaction (inc @x))
+        e (reaction (let [v @m]
+                      (if (= v 2) (throw (js/Error. "two")) v)))
+        seen (atom [])
+        o (run! (let [xv @x]
+                  (swap! seen conj [xv (try @e (catch :default _ :err))])))]
+    (is (= [[0 1]] @seen))
+    (swap! x inc)
+    (r/flush)
+    (is (= [[0 1] [1 :err]] @seen))
+    (swap! x inc)
+    (r/flush)
+    (is (= [[0 1] [1 :err] [2 3]] @seen) "no run sees the stale error")
+    (dispose o)
+    (is (= runs (running)))))
+
 (deftest reaction-that-throws-notifies-watchers
   ;; The state of a reaction that throws is the error, so its watchers are
   ;; notified even when its previous value was false.
@@ -255,6 +386,169 @@
     (r/flush)
     (is (= [false :err] @seen))
     (dispose o)
+    (is (= runs (running)))))
+
+(deftest deferred-run-that-throws-recovers-and-others-still-run
+  ;; q runs in the flush and derefs a, which runs and notifies t1 and t2
+  ;; while q is running, so they're deferred. t1 throws: the error comes out
+  ;; of the flush, t2 still runs, and t1 runs again on the next change.
+  (let [runs (running)
+        x (rv/atom 0)
+        z (rv/atom 0)
+        a (reaction (* 10 @x))
+        runs1 (atom [])
+        seen (atom [])
+        t1 (run! (let [v @a]
+                   (swap! runs1 conj v)
+                   (when (= 10 v) (throw (js/Error. "boom")))))
+        t2 (run! (swap! seen conj @a))
+        q (reaction (when (pos? @z) @a))
+        qr (run! @q)]
+    (swap! z inc)
+    (swap! x inc)
+    (is (thrown-with-msg? js/Error #"boom" (r/flush)))
+    (is (= [0 10] @runs1))
+    (is (= [0 10] @seen) "t2 runs although t1 threw before it")
+    (swap! x inc)
+    (r/flush)
+    (is (= [0 10 20] @runs1) "t1 runs again on the next change")
+    (is (= [0 10 20] @seen))
+    (dispose t1)
+    (dispose t2)
+    (dispose qr)
+    (is (= runs (running)))))
+
+(deftest deferred-runs-wait-for-the-running-reaction
+  ;; y derefs rb, which runs and notifies d while y runs, so d is deferred.
+  ;; A flush! inside y doesn't run d in the middle of y.
+  (let [runs (running)
+        x (rv/atom 0)
+        rb (reaction (inc @x))
+        log (atom [])
+        d (run! (swap! log conj [:d @rb]))
+        y (run! (let [v @x]
+                  (when (pos? v)
+                    (swap! log conj [:y-start v])
+                    @rb
+                    (rv/flush!)
+                    (swap! log conj [:y-end v]))))]
+    (reset! log [])
+    (swap! x inc)
+    (is (= [[:y-start 1] [:y-end 1] [:d 2]] @log))
+    (dispose y)
+    (dispose d)
+    (is (= runs (running)))))
+
+(deftest swap-inside-run-runs-dependent-run-synchronously
+  ;; A swap! in a run! body notifies the run!s watching that atom before it
+  ;; returns, as before: it's a change from outside the reaction graph.
+  (let [runs (running)
+        a (rv/atom 0)
+        b (rv/atom 0)
+        c (atom nil)
+        obs (atom [])
+        r2 (run! (reset! c @b))
+        r1 (run! (when (pos? @a)
+                   (swap! b inc)
+                   (swap! obs conj @c)))]
+    (swap! a inc)
+    (is (= [1] @obs) "r2 ran inside r1's swap!")
+    (dispose r1)
+    (dispose r2)
+    (is (= runs (running)))))
+
+(deftest run-that-threw-on-deref-runs-again-on-next-deref
+  ;; A run! derefed while dirty throws: the next deref runs it again
+  ;; instead of rethrowing the old error.
+  (let [x (rv/atom 0)
+        r (rv/make-reaction #(if (zero? @x) (throw (js/Error. "zero")) @x)
+                            :auto-run true)]
+    (is (thrown-with-msg? js/Error #"zero" @r))
+    (reset! x 1)
+    (is (= 1 @r))
+    (dispose r)))
+
+(deftest refreshed-deferred-run-throws-its-error
+  ;; q runs in the flush and derefs a, which notifies t while q runs, so t
+  ;; is deferred. q's change runs qr, which derefs w: bringing w up to date
+  ;; runs t. t's error is thrown like from its other runs, not kept as a
+  ;; caught error that later derefs of t would rethrow.
+  (let [runs (running)
+        x (rv/atom 0)
+        z (rv/atom 0)
+        a (reaction (* 10 @x))
+        t (run! (let [v @a]
+                  (when (= 10 v) (throw (js/Error. "boom")))
+                  v))
+        w (reaction @t)
+        q (reaction (when (pos? @z) @a))
+        seen (atom [])
+        qr (run! (swap! seen conj [@q (try @w (catch :default _ :err))]))]
+    (swap! z inc)
+    (swap! x inc)
+    (is (thrown-with-msg? js/Error #"boom" (r/flush)))
+    (is (= :err (second (peek @seen))))
+    (swap! x inc)
+    (r/flush)
+    (is (= 20 @t) "no stale error after t recovered")
+    (is (= [20 20] (peek @seen)))
+    (dispose qr)
+    (dispose t)
+    (is (= runs (running)))))
+
+(deftest deref-before-flush-doesnt-nest-runs
+  ;; A render derefs o while x's change is still queued. Bringing ar up to
+  ;; date runs a, which notifies ar and, through it, r. They run after the
+  ;; render, not inside it: r would deref o in the middle of o's run and
+  ;; run it again nested inside itself.
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction @x)
+        ar (run! (inc @a))
+        log (atom [])
+        o (reaction (swap! log conj [:o-start @x])
+                    (let [v @ar]
+                      (swap! log conj :o-end)
+                      v))
+        r (run! (swap! log conj [:r @o @ar]))
+        obj #js {}]
+    (reset! log [])
+    (swap! x inc)
+    (is (= 2 (rv/run-in-reaction (fn [] @o) obj "rat" (fn [_]) {})))
+    (is (= [[:o-start 1] :o-end [:r 2 2]] @log))
+    (r/flush)
+    (is (= [[:o-start 1] :o-end [:r 2 2]] @log) "nothing runs again")
+    (dispose (gobj/get obj "rat"))
+    (dispose r)
+    (dispose ar)
+    (is (= runs (running)))))
+
+(deftest deferred-runs-dont-nest-in-each-other
+  ;; x's change runs qr, which derefs a, which notifies d while qr runs, so
+  ;; d is deferred until the swap!'s notification is done. Then d derefs m,
+  ;; whose dependency b is still queued: running b notifies e, which must
+  ;; wait until d is done instead of running inside it.
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction (* 10 @x))
+        b (reaction (inc @x))
+        m (reaction @b)
+        log (atom [])
+        d (run! (when (pos? @a)
+                  (swap! log conj :d-start)
+                  @m
+                  (swap! log conj :d-end)))
+        e (run! (let [v @b]
+                  (when (> v 1)
+                    (swap! log conj [:e v]))))
+        qr (run! @x @a)]
+    (swap! x inc)
+    (is (= [:d-start :d-end [:e 2]] @log))
+    (r/flush)
+    (is (= [:d-start :d-end [:e 2]] @log) "nothing runs again")
+    (dispose d)
+    (dispose e)
+    (dispose qr)
     (is (= runs (running)))))
 
 (deftest flush-renders-and-runs-after-render-even-if-ratom-flush-throws
@@ -310,6 +604,121 @@
     (dispose t1)
     (dispose t2)
     (dispose o)
+    (is (= runs (running)))))
+
+;; A reaction's last run derefed c, which now derefs it: a cycle that
+;; settles, since the reaction is running and gives its cached value.
+(deftest latent-cycle-settles
+  (let [runs (running)
+        x (rv/atom false)
+        bh (atom nil)
+        c (reaction (if @x (do @@bh 1) 0))
+        b (reaction (do @c 5))
+        _ (reset! bh b)
+        seen (atom [])
+        o (run! (swap! seen conj @b))]
+    (swap! x not)
+    (r/flush)
+    (is (= [5] @seen))
+    (dispose o)
+    ;; b and c watch each other, so disposing o leaves them, as before.
+    (dispose c)
+    (is (= runs (running)))))
+
+(deftest latent-cycle-through-run-settles
+  (let [runs (running)
+        x (rv/atom false)
+        bh (atom nil)
+        seen (atom [])
+        c (run! (swap! seen conj (if @x (+ 10 @@bh) 0)))
+        b (reaction (inc (count @seen)))
+        _ (reset! bh b)
+        o (run! @b)]
+    (swap! x not)
+    (r/flush)
+    (is (= 0 (first @seen)))
+    (is (< (count @seen) 5) "doesn't loop")
+    (dispose o)
+    (dispose c)
+    (is (= runs (running)))))
+
+(deftest non-reactive-deref-during-notification-is-up-to-date
+  ;; The watch on x runs before x notifies a, so b hasn't been notified
+  ;; yet. Derefing b still gives the value for the new x.
+  (let [runs (running)
+        x (rv/atom 0)
+        seen (atom [])
+        bh (atom nil)
+        _ (add-watch x :w (fn [_ _ _ n] (swap! seen conj [n @@bh])))
+        a (reaction (inc @x))
+        b (reaction (* 10 @a))
+        _ (reset! bh b)
+        o (run! @b)]
+    (swap! x inc)
+    (is (= [[1 20]] @seen))
+    (r/flush)
+    (is (= 20 @b))
+    (remove-watch x :w)
+    (dispose o)
+    (is (= runs (running)))))
+
+(deftest non-reactive-deref-of-track-and-run-during-notification-is-up-to-date
+  ;; Like the above, with auto-run reactions.
+  (let [runs (running)
+        x (rv/atom 0)
+        seen (atom [])
+        h (atom nil)
+        _ (add-watch x :w (fn [_ _ _ n]
+                            (let [[t o] @h]
+                              (swap! seen conj [n @t @o]))))
+        a (reaction (inc @x))
+        t (r/track! (fn [] (* 10 @a)))
+        o (run! (* 100 @a))]
+    (reset! h [t o])
+    (swap! x inc)
+    (is (= [[1 20 200]] @seen))
+    (remove-watch x :w)
+    (r/dispose! t)
+    (dispose o)
+    (is (= runs (running)))))
+
+(deftest deferred-run-skipped-by-a-throw-runs-in-the-next-flush
+  ;; z runs synchronously in x's notification, derefs b, whose run defers
+  ;; o, and then throws: the deferred run is skipped, and the flush that
+  ;; deferring it scheduled runs it.
+  (let [runs (running)
+        x (rv/atom 0)
+        seen (atom [])
+        bh (atom nil)
+        z (run! (let [v @x]
+                  (when (pos? v) @@bh)
+                  (when (= v 1) (throw (js/Error. "z")))))
+        b (reaction (inc @x))
+        _ (reset! bh b)
+        o (run! (swap! seen conj @b))]
+    (is (thrown-with-msg? js/Error #"z" (swap! x inc)))
+    (is (= [1] @seen))
+    (r/flush)
+    (is (= [1 2] @seen))
+    (dispose z)
+    (dispose o)
+    (is (= runs (running)))))
+
+(deftest cursor-and-track-see-consistent-values
+  ;; #568 through a cursor and track!: o starts to deref cx and mid when
+  ;; flag changes, in the same change as x.
+  (let [runs (running)
+        a (r/atom {:x 1 :flag false})
+        cx (r/cursor a [:x])
+        t (r/track! (fn [] (* 2 @cx)))
+        mid (reaction (inc @t))
+        seen (atom [])
+        o (run! (swap! seen conj (if (:flag @a) [@cx @mid] :off)))]
+    (swap! a assoc :x 5 :flag true)
+    (r/flush)
+    (is (= [:off [5 11]] @seen))
+    (dispose o)
+    (r/dispose! t)
     (is (= runs (running)))))
 
 (deftest test-from-reflex

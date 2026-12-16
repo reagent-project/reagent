@@ -15,10 +15,42 @@
 ;; changes. A change older than a reaction's current or last run was already
 ;; seen by that run, see Reaction _handle-change. RAtom and Reaction must set
 ;; changedAt wherever they notify watches, or a stale changedAt would hide the
-;; change from watchers that ran after it.
+;; change from watchers that ran after it: with changed! for a change from
+;; outside the reaction graph (reset!, -notify-watches), with tick! when a
+;; reaction's run changes its value.
 (defonce ^:private clock 0)
 
 (defn- tick! [] (set! clock (inc clock)))
+;; The clock value of the latest change from outside the reaction graph. A
+;; reaction that ran or was checked after it is up to date, see Reaction
+;; _refresh.
+(defonce ^:private last-change 0)
+
+(defn- changed! [] (set! last-change (tick!)))
+;; Number of notify-changed! and flush! calls in progress. While none is and
+;; the queue is empty, a change has reached every reaction it makes dirty, so
+;; a clean reaction is up to date and needn't check, see Reaction _refresh.
+(defonce ^:private propagating 0)
+;; Number of reaction runs in progress (deref-capture). While a reaction
+;; runs, a run! notified by a reaction it derefs is deferred, see Reaction
+;; _handle-change.
+(defonce ^:private runs-in-progress 0)
+;; When a run! (auto-run true) that a change makes stale runs:
+;; - No reaction is running (e.g. reset! or swap! from an event handler, or
+;;   from a run! body: notify-changed! sets runs-in-progress to 0 while it
+;;   notifies): synchronously, inside the notification, before swap!
+;;   returns.
+;; - A reaction is running (it derefed a reaction whose run notified the
+;;   run!, during a flush!, a notification or a render): deferred to
+;;   pending-runs, so it never sees a reaction in the middle of its run.
+;;   run-deferred! runs them when the outermost run, notify-changed! or
+;;   flush! ends, whichever is last. A deref in between runs it early.
+;;   One that throws doesn't stop the others; the first error is thrown
+;;   after them, from swap!, flush! or the outermost run.
+;; - If an exception skipped all of those, the flush batch/schedule asked
+;;   for when the first one was deferred runs them.
+;; A run! that throws while running synchronously throws out of the
+;; notification, and the atom's later watches aren't notified, as before.
 
 (defonce ^:private -running (clojure.core/atom 0))
 
@@ -51,8 +83,8 @@
     (f)))
 
 (defn- deref-capture
-  "Returns `(in-context r f)`.  Calls `_update-watching` on r with any
-  `deref`ed atoms captured during `in-context`, if any differ from the
+  "Returns `(f)`, run with r as *ratom-context*.  Calls `_update-watching` on r with any
+  `deref`ed atoms captured while f runs, if any differ from the
   `watching` field of r.  Clears the `dirty?` flag on r.
 
   Inside '_update-watching' along with adding the ratoms in 'r.watching' of reaction,
@@ -62,7 +94,19 @@
   (set! (.-runAt r) (tick!))
   (when (dev?)
     (set! (.-ratomGeneration r) (set! generation (inc generation))))
-  (let [res (in-context r f)
+  ;; Like in-context, with running? (see Reaction _handle-change) set in the
+  ;; same try, which is cheaper than nesting a try in binding.
+  (let [was-running (.-running? r)
+        outer *ratom-context*
+        res (try
+              (set! (.-running? r) true)
+              (set! *ratom-context* r)
+              (set! runs-in-progress (inc runs-in-progress))
+              (f)
+              (finally
+                (set! runs-in-progress (dec runs-in-progress))
+                (set! *ratom-context* outer)
+                (set! (.-running? r) was-running)))
         c (.-captured r)]
     (set! (.-dirty? r) false)
     ;; Optimize common case where derefs occur in same order
@@ -96,7 +140,8 @@
     (set! (.-watches this) (check-watches w (dissoc w key)))
     (set! (.-watchesArr this) nil)))
 
-;; RAtom and Reaction set changedAt (tick!) before calling this, see clock.
+;; RAtom and Reaction set changedAt (changed! or tick!) before calling this,
+;; see clock.
 ;; It isn't set here because RCursor and Wrapper also notify through this, and
 ;; reactions never watch them (their -deref doesn't register them with
 ;; notify-deref-watcher!; a cursor's inner Reaction is registered instead), so
@@ -118,6 +163,43 @@
            (when-not (identical? k skip)
              ((aget a (inc i)) k this old new)))
          (recur (+ 2 i)))))))
+
+;; Auto-run reactions notified while another reaction was running, run once
+;; none runs and the change has propagated, see Reaction _handle-change.
+(defonce ^:private pending-runs nil)
+(declare run-pending!)
+
+(defn- run-deferred!
+  "Runs the pending auto-run reactions, unless a reaction is running or a
+  change is propagating: they run when that ends (the outermost run, the
+  outermost notify-changed! or flush!). Counted in propagating meanwhile,
+  so a run! notified by one of them is deferred to this same loop and the
+  ones that end don't start another. Throws the first error once all ran."
+  []
+  (when (and (zero? runs-in-progress) (zero? propagating))
+    (set! propagating 1)
+    (let [e (try (run-pending!)
+                 (finally (set! propagating 0)))]
+      (when (some? e)
+        (throw e)))))
+
+;; notify-w for a change from outside the reaction graph (the caller stamps it
+;; with changed!), counted in propagating while the watches run. Runs the
+;; pending auto-run reactions after the outermost one. A change made inside a
+;; reaction's run (e.g. swap! in a run! body) notifies like one made outside
+;; of any: runs-in-progress is 0 meanwhile, so its run!s run synchronously.
+;; Those deferred meanwhile run when the outer run ends, as they would have.
+(defn- notify-changed! [this old new]
+  (let [rip runs-in-progress]
+    (set! runs-in-progress 0)
+    (set! propagating (inc propagating))
+    (try
+      (notify-w this old new)
+      (finally
+        (set! propagating (dec propagating))
+        (set! runs-in-progress rip)))
+    (when (some? pending-runs)
+      (run-deferred!))))
 
 (defn- pr-atom [a writer opts s v]
   (-write writer (str "#object[reagent.ratom." s " "))
@@ -159,8 +241,8 @@
     (let [old-value state]
       (set! state new-value)
       (when-not (nil? watches)
-        (set! changedAt (tick!))
-        (notify-w a old-value new-value))
+        (set! changedAt (changed!))
+        (notify-changed! a old-value new-value))
       new-value))
 
   ISwap
@@ -180,8 +262,8 @@
 
   IWatchable
   (-notify-watches [this old new]
-    (set! changedAt (tick!))
-    (notify-w this old new))
+    (set! changedAt (changed!))
+    (notify-changed! this old new))
   (-add-watch [this key f]        (add-w this key f))
   (-remove-watch [this key]       (remove-w this key))
 
@@ -391,19 +473,21 @@
 ;; - f
 ;; - ratomGeneration
 ;; - runAt
+;; - running?
 ;; - state
 ;; - watches
 ;; - watching
 (deftype Reaction [f ^:mutable state ^:mutable ^boolean dirty? ^boolean nocache?
                    ^:mutable watching ^:mutable watches ^:mutable auto-run
-                   ^:mutable caught ^:mutable runAt ^:mutable changedAt]
+                   ^:mutable caught ^:mutable runAt ^:mutable changedAt
+                   ^:mutable ^boolean running?]
   IAtom
   IReactiveAtom
 
   IWatchable
   (-notify-watches [this old new]
-    (set! changedAt (tick!))
-    (notify-w this old new))
+    (set! changedAt (changed!))
+    (notify-changed! this old new))
   (-add-watch [this key f]        (add-w this key f))
   (-remove-watch [this key]
     (let [was-empty (empty? watches)]
@@ -419,8 +503,8 @@
     (let [oldval state]
       (set! state newval)
       (.on-set a oldval newval)
-      (set! changedAt (tick!))
-      (notify-w a oldval newval)
+      (set! changedAt (changed!))
+      (notify-changed! a oldval newval)
       newval))
 
   ISwap
@@ -440,13 +524,33 @@
                   ;; This reaction started its current or last run after
                   ;; the change, so it saw newval. changedAt is undefined
                   ;; for senders that don't set it, which never compares <.
-                  (< (.-changedAt ^clj sender) runAt))
+                  (< (.-changedAt ^clj sender) runAt)
+                  ;; This reaction is running and hasn't derefed sender in
+                  ;; this run yet, so it gets newval when it does, e.g. when
+                  ;; _refresh of a reaction it derefs ran sender. Running
+                  ;; it again now would nest the run inside itself.
+                  (and running?
+                       (or (nil? (.-captured this))
+                           (== -1 (.indexOf (.-captured this) sender)))))
       (if (nil? auto-run)
         (do
           (set! dirty? true)
           (rea-enqueue this))
         (if (true? auto-run)
-          (._run this false)
+          (if (and (pos? runs-in-progress)
+                   (not running?))
+            ;; Another reaction is running (e.g. it derefed sender, which
+            ;; ran and notified this), so a reaction this one derefs may be
+            ;; mid-run and hold its old value. Runs once no reaction runs
+            ;; and the change has propagated instead, see run-deferred!.
+            ;; dirty? makes a deref in between run it.
+            (do (set! dirty? true)
+                (if (nil? pending-runs)
+                  (do (set! pending-runs #js [this])
+                      ;; Runs them if an exception skips the usual places.
+                      (batch/schedule))
+                  (.push pending-runs this)))
+            (._run this false))
           (auto-run this)))))
 
   (_update-watching [this derefed]
@@ -486,9 +590,45 @@
                 (when-not (.has new w)
                   (-remove-watch w this)))))))))
 
+  ;; A clean reaction can still be stale when a ratom changed after its last
+  ;; run: the ratom may not have notified it yet (an auto-run reaction it
+  ;; notified earlier is running), or a reaction it derefs is dirty but
+  ;; hasn't run, so this one hasn't been notified (#568). Brings the
+  ;; dependencies up to date, in deref order, which marks this dirty if any
+  ;; of them changed. Otherwise moves runAt forward, so this is checked at
+  ;; most once per change. Only while a change is still propagating: after
+  ;; it, every reaction that it made stale is dirty.
+  (_refresh [this]
+    (when (and (not dirty?)
+               (< runAt last-change)
+               (or (pos? propagating) (some? rea-queue)))
+      (when-some [w watching]
+        (let [n (alength w)]
+          (loop [i 0]
+            (when (< i n)
+              (let [^clj s (aget w i)]
+                ;; A running dependency counts as current: it gives its
+                ;; cached value, as before. Running it here would nest its
+                ;; run in itself, e.g. when it derefs this reaction, which
+                ;; its last run derefed (a cycle), and loop forever.
+                (when (and (instance? Reaction s)
+                           (not (.-running? s)))
+                  (._refresh s)
+                  (._queued-run s))
+                (cond
+                  dirty? nil
+                  (< runAt (.-changedAt s)) (set! dirty? true)
+                  :else (recur (inc i))))))))
+      (when-not dirty?
+        (set! runAt (tick!)))))
+
+  ;; Runs a dirty reaction from the queue, or from _refresh of a reaction
+  ;; that derefs it. Like -deref, an auto-run reaction's error is thrown
+  ;; instead of kept as caught: it isn't rethrown from later derefs, and
+  ;; it stays dirty, so a deferred run runs it again.
   (_queued-run [this]
     (when (and dirty? (some? watching))
-      (._run this true)))
+      (._run this (nil? auto-run))))
 
   (_try-capture [this f]
     (try
@@ -519,6 +659,8 @@
                       (= oldstate res))
           (set! changedAt (tick!))
           (notify-w this oldstate res skip)))
+      (when (some? pending-runs)
+        (run-deferred!))
       res))
 
   (_set-opts [this {:keys [auto-run on-set on-dispose no-cache]}]
@@ -538,32 +680,49 @@
 
   IDeref
   (-deref [this]
-    (when-some [e caught]
-      ;; Still a dependency of the derefer, which may catch the error and
-      ;; must re-run when this reaction recovers.
-      (notify-deref-watcher! this)
-      (throw e))
     (let [non-reactive (nil? *ratom-context*)]
-      (when non-reactive
-        (flush!))
       (if (and non-reactive (nil? auto-run))
-        (when dirty?
-          (let [oldstate state]
-            (set! state (f))
-            (when-not (or (nil? watches) (= oldstate state))
-              (set! changedAt (tick!))
-              (notify-w this oldstate state))))
-        (let [ctx *ratom-context*
-              ;; The reaction derefing this one gets the new value from this
-              ;; deref, so it needn't be notified of the change, unless it
-              ;; already derefed this one earlier in the same run.
-              skip (when (and dirty? (some? ctx))
-                     (let [c (.-captured ^clj ctx)]
-                       (when (or (nil? c) (== -1 (.indexOf c this)))
-                         ctx)))]
-          (notify-deref-watcher! this)
+        (do
+          (flush!)
+          ;; E.g. a plain watch fn derefing this while a change propagates
+          ;; (#568). Runs it like the queue does, if that made it dirty.
+          (._refresh this)
+          (._queued-run this)
+          (when-some [e caught]
+            (throw e))
           (when dirty?
-            (._run-skip this false skip)))))
+            (let [oldstate state]
+              (set! state (f))
+              (when-not (or (nil? watches) (= oldstate state))
+                (set! changedAt (tick!))
+                (notify-w this oldstate state)))))
+        (let [ctx *ratom-context*]
+          (when non-reactive
+            (flush!))
+          ;; Before checking caught: the error may be stale too. Also
+          ;; outside of a reaction, e.g. a plain watch fn derefing a track!
+          ;; while a change propagates (#568).
+          (._refresh this)
+          (let [;; The reaction derefing this one gets the new value from
+                ;; this deref, so it needn't be notified of the change,
+                ;; unless it already derefed this one earlier in the same
+                ;; run.
+                skip (when (and dirty?
+                                (some? ctx)
+                                (or (nil? (.-captured ^clj ctx))
+                                    (== -1 (.indexOf (.-captured ^clj ctx) this))))
+                       ctx)]
+            ;; Also when this throws: the derefer may catch the error and must
+            ;; re-run when this reaction recovers.
+            (notify-deref-watcher! this)
+            (when dirty?
+              ;; A plain reaction runs with _try-capture, so an error is
+              ;; kept like in flush! and it doesn't run again for the same
+              ;; change. An auto-run reaction's error is thrown, like from
+              ;; its other runs, and it runs again on the next deref.
+              (._run-skip this (nil? auto-run) skip))
+            (when-some [e caught]
+              (throw e))))))
     state)
 
   IDisposable
@@ -611,20 +770,65 @@
           (batch/schedule))
       (set! rea-queue (.concat left rea-queue)))))
 
+(defn- run-pending!
+  "Runs the auto-run reactions _handle-change deferred, unless something
+  ran them in between. One that throws doesn't stop the others: returns the
+  first error, for the caller to throw once it's done."
+  []
+  (loop [err nil]
+    (let [p pending-runs]
+      (if (nil? p)
+        err
+        (do (set! pending-runs nil)
+            (recur
+             (let [n (alength p)]
+               (loop [i 0
+                      err err]
+                 (if (< i n)
+                   (let [^Reaction r (aget p i)]
+                     (recur
+                      (inc i)
+                      (if (and (.-dirty? r) (some? (.-watching r)))
+                        (try
+                          (._run r false)
+                          err
+                          (catch :default e
+                            ;; Clean, so the next change runs it again.
+                            (set! (.-dirty? r) false)
+                            (if (nil? err) e err)))
+                        err)))
+                   err)))))))))
+
 (defn flush! []
-  (loop []
-    (let [q rea-queue]
-      (when-not (nil? q)
-        (set! rea-queue nil)
-        (dotimes [i (alength q)]
-          (let [^Reaction r (aget q i)]
-            (try
-              (._queued-run r)
-              (catch :default e
-                ;; A run! watching r threw. The rest run in the next flush.
-                (requeue-rest! q (inc i))
-                (throw e)))))
-        (recur)))))
+  (when-not (and (nil? rea-queue) (nil? pending-runs))
+    (set! propagating (inc propagating))
+    (let [err (try
+                (loop [err nil]
+                  (let [q rea-queue]
+                    (when-not (nil? q)
+                      (set! rea-queue nil)
+                      (dotimes [i (alength q)]
+                        (let [^Reaction r (aget q i)]
+                          (try
+                            (._queued-run r)
+                            (catch :default e
+                              ;; A run! watching r threw. The rest run in
+                              ;; the next flush.
+                              (requeue-rest! q (inc i))
+                              (throw e)))))))
+                  ;; Not inside a reaction's run (e.g. a non-reactive deref
+                  ;; in it), which the deferred runs wait for.
+                  (let [err (if (zero? runs-in-progress)
+                              (let [e (run-pending!)]
+                                (if (nil? err) e err))
+                              err)]
+                    (if (nil? rea-queue)
+                      err
+                      (recur err))))
+                (finally
+                  (set! propagating (dec propagating))))]
+      (when (some? err)
+        (throw err)))))
 
 (set! batch/ratom-flush flush!)
 
@@ -638,7 +842,7 @@
   A reaction that is used again after dispose and then disposed again runs
   it again, so it should work when called more than once."
   [f & {:keys [auto-run on-set on-dispose]}]
-  (let [reaction (->Reaction f nil true false nil nil nil nil 0 0)]
+  (let [reaction (->Reaction f nil true false nil nil nil nil 0 0 false)]
     (._set-opts reaction {:auto-run auto-run
                           :on-set on-set
                           :on-dispose on-dispose})
@@ -663,6 +867,8 @@
       (set! (.-f r) f)
       (set! (.-auto-run r) #(run obj))
       (obj/set obj key r))
+    (when (some? pending-runs)
+      (run-deferred!))
     res))
 
 (defn check-derefs [f]
