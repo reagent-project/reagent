@@ -106,9 +106,13 @@
 
   (flush-queues [this]
     (.flush-before-flush this)
-    (ratom-flush)
-    (.flush-render this)
-    (.flush-after-render this)))
+    ;; A run! that throws in ratom-flush doesn't skip the frame's renders
+    ;; and after-render fns: nothing would schedule them again.
+    (try
+      (ratom-flush)
+      (finally
+        (.flush-render this)
+        (.flush-after-render this)))))
 
 (def render-queue (->RenderQueue false))
 
