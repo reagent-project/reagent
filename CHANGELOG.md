@@ -71,6 +71,13 @@ separately.
       error comes out of the outermost `swap!`, `r/flush` or render, after
       the other such `run!`s ran, instead of becoming the other reaction's
       error.
+- Fix a reaction that throws not running again when an atom it derefed
+  before throwing changes. While it fails, it watches what its last
+  successful run derefed and what its latest run derefed, and it may notify
+  its watchers more than once per change. A component's first render or a
+  `run!`'s first run that throws now disposes the reactions it derefed that
+  nothing else watches, instead of leaving them watching their atoms.
+  [#728](https://github.com/reagent-project/reagent/pull/728)
 - Fix the watchers of a reaction that throws not being notified when its
   previous value was `false`.
   [#735](https://github.com/reagent-project/reagent/pull/735)

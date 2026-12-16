@@ -388,6 +388,43 @@
     (dispose o)
     (is (= runs (running)))))
 
+(deftest reaction-whose-first-run-threw-recovers
+  ;; b's first run throws, so it has no successful run to take its
+  ;; dependencies from. It still watches a and recovers when a changes.
+  (let [runs (running)
+        a (rv/atom 0)
+        b (reaction (if (zero? @a) (throw (js/Error. "zero")) @a))
+        log (atom [])
+        c (run! (swap! log conj (try @b (catch :default _ :err))))]
+    (is (= [:err] @log))
+    (reset! a 2)
+    (r/flush)
+    (is (= [:err 2] @log))
+    (dispose c)
+    (is (= runs (running)))))
+
+(deftest reaction-that-threw-watches-what-it-derefed-before-throwing
+  ;; b starts to deref y only when sw is true, and then throws. It watches
+  ;; y from that run, not only sw from its last successful run, so it
+  ;; recovers when y changes.
+  (let [runs (running)
+        sw (rv/atom false)
+        y (rv/atom 0)
+        b (reaction (if @sw
+                      (if (zero? @y) (throw (js/Error. "zero")) @y)
+                      :off))
+        log (atom [])
+        c (run! (swap! log conj (try @b (catch :default _ :err))))]
+    (is (= [:off] @log))
+    (reset! sw true)
+    (r/flush)
+    (is (= [:off :err] @log))
+    (reset! y 3)
+    (r/flush)
+    (is (= [:off :err 3] @log))
+    (dispose c)
+    (is (= runs (running)))))
+
 (deftest deferred-run-that-throws-recovers-and-others-still-run
   ;; q runs in the flush and derefs a, which runs and notifies t1 and t2
   ;; while q is running, so they're deferred. t1 throws: the error comes out
@@ -467,6 +504,40 @@
     (reset! x 1)
     (is (= 1 @r))
     (dispose r)))
+
+(deftest failed-first-render-doesnt-watch
+  ;; run-in-reaction (the first render of a component) that throws leaves
+  ;; no watches behind on its shared reaction.
+  (let [runs (running)
+        a (rv/atom 0)
+        obj #js {}]
+    (is (thrown-with-msg? js/Error #"render"
+                          (rv/run-in-reaction (fn [] @a (throw (js/Error. "render")))
+                                              obj "rat" (fn [_]) {})))
+    (is (= runs (running)))
+    (is (= 2 (rv/run-in-reaction (fn [] (inc (swap! a inc))) obj "rat2" (fn [_]) {})))
+    (is (nil? (gobj/get obj "rat2")) "no derefs, so no reaction")
+    (is (= runs (running)))))
+
+(deftest reaction-that-throws-keeps-dependencies-it-didnt-reach
+  ;; r throws before it derefs late. It still watches late, so late isn't
+  ;; disposed while r keeps failing.
+  (let [runs (running)
+        x (rv/atom 0)
+        disposed (atom 0)
+        late (rv/make-reaction (fn [] @x) :on-dispose #(swap! disposed inc))
+        boom (rv/atom false)
+        r (reaction (when @boom (throw (js/Error. "boom"))) @late)
+        o (run! (try @r (catch :default _ :err)))]
+    (reset! boom true)
+    (r/flush)
+    (is (= 0 @disposed))
+    (reset! boom false)
+    (r/flush)
+    (is (= 0 @r))
+    (dispose o)
+    (is (= 1 @disposed))
+    (is (= runs (running)))))
 
 (deftest refreshed-deferred-run-throws-its-error
   ;; q runs in the flush and derefs a, which notifies t while q runs, so t
@@ -719,6 +790,223 @@
     (is (= [:off [5 11]] @seen))
     (dispose o)
     (r/dispose! t)
+    (is (= runs (running)))))
+
+(deftest throwing-reaction-watches-shrink-after-success
+  ;; A reaction that keeps throwing watches what its last successful run
+  ;; derefed and what its latest run derefed, and only what its run derefs
+  ;; after it succeeds.
+  (let [runs (running)
+        sel (rv/atom 0)
+        ok (rv/atom true)
+        atoms (vec (repeatedly 5 #(rv/atom 0)))
+        r1 (reaction (let [i @sel]
+                       @(atoms i)
+                       (if @ok i (throw (js/Error. "x")))))
+        o (run! (try @r1 (catch :default _ nil)))]
+    (reset! ok false)
+    (r/flush)
+    (dotimes [_ 4] (swap! sel inc) (r/flush))
+    (is (= 4 (alength (.-watching r1))) "sel, ok, atom 0 and atom 4")
+    (reset! ok true)
+    (r/flush)
+    (is (= 4 @r1))
+    (is (= 3 (alength (.-watching r1))) "sel, atom 4 and ok")
+    (dispose o)
+    (is (= runs (running)))))
+
+(deftest failing-reaction-watches-dont-grow
+  ;; A reaction that keeps failing watches what its last successful run
+  ;; derefed and what its latest failed run derefed, not what each failed
+  ;; run derefed: here a new track for each value of x.
+  (let [runs (running)
+        x (rv/atom 0)
+        r1 (reaction (let [v @x]
+                       @(r/track (fn [v] (inc v)) v)
+                       (throw (js/Error. "x"))))
+        o (run! (try @r1 (catch :default _ nil)))]
+    (swap! x inc)
+    (r/flush)
+    (let [after-one (running)]
+      (dotimes [_ 20]
+        (swap! x inc)
+        (r/flush))
+      (is (= 2 (alength (.-watching r1))) "x and the latest track")
+      (is (= after-one (running))))
+    (dispose o)
+    (is (= runs (running)))))
+
+(deftest throwing-first-run-disposes-what-it-derefed
+  ;; A component's first render or a run!'s first run that throws watches
+  ;; nothing, so nothing would dispose the reactions it derefed: b, which
+  ;; also threw and watches what it derefed, or c, which succeeded.
+  (let [runs (running)
+        a (rv/atom 0)
+        b (reaction (when (zero? @a) (throw (js/Error. "b"))) @a)
+        c (reaction (inc @a))
+        obj #js {}]
+    (is (thrown-with-msg? js/Error #"b"
+                          (rv/run-in-reaction (fn [] @b) obj "rat" (fn [_]) {})))
+    (is (= runs (running)) "first render, derefed reaction threw")
+    (is (thrown-with-msg? js/Error #"b" (run! @b)))
+    (is (= runs (running)) "first run of a run!, derefed reaction threw")
+    (is (thrown-with-msg? js/Error #"render"
+                          (rv/run-in-reaction (fn [] @c (throw (js/Error. "render")))
+                                              obj "rat" (fn [_]) {})))
+    (is (= runs (running)) "first render threw, derefed reaction didn't")
+    (is (nil? (gobj/get obj "rat")))))
+
+(defn- lcg
+  "Deterministic random ints: ((lcg seed) n) is in [0, n)."
+  [seed]
+  (let [s (atom (inc seed))]
+    (fn [n]
+      (swap! s #(mod (+ (* % 1103515245) 12345) 2147483648))
+      (mod (quot @s 65536) n))))
+
+;; Mid-graph nodes: 0 reaction, 1 run! (auto-run), 2 reaction that throws
+;; for some values. Errors are read as -1. Some observers throw too. A
+;; run! that throws out of swap! or flush may have stopped the rest of the
+;; notification (one that runs synchronously does, as it always has), and
+;; nothing promises consistent values after that: a seed stops checking
+;; values and run counts at the first error that comes out of a step, but
+;; keeps running its steps.
+(deftest random-graphs-see-consistent-values
+  ;; Random graphs of reactions with conditional derefs, observed by run!
+  ;; reactions, some of which deref a reaction only conditionally. Some
+  ;; nodes are run! reactions themselves, some throw. Every run of every
+  ;; reaction must see the values a from-scratch computation from the atoms
+  ;; gives, no observer runs nested inside itself, and no observer or node
+  ;; runs more than once per change (unless a node threw: a reaction that
+  ;; throws again has a new error as its value, and it still watches what it
+  ;; derefed before, so it may notify its watchers more than once). A node
+  ;; that lost its last watcher is disposed, and a later deref in the same
+  ;; change runs it again, like a new one: that run isn't counted. After
+  ;; each step that didn't throw, nothing is propagating, running or
+  ;; deferred.
+  (let [runs (running)]
+    (dotimes [seed 60]
+      (let [rnd (lcg seed)
+            n-atoms 3
+            n-rx 8
+            specs (vec (for [i (range n-rx)]
+                         (let [k (+ n-atoms i)]
+                           [(rnd k) (rnd k) (rnd k) (rnd 3)])))
+            atoms (vec (repeatedly n-atoms #(rv/atom 0)))
+            nodes (atom atoms)
+            bad (atom [])
+            threw (atom false)
+            stopped (atom false)
+            throws? (fn [kind v] (and (== kind 2) (== 3 (mod v 7))))
+            calc (fn [get-val [p q r kind]]
+                   (let [v (get-val p)
+                         v (if (even? v)
+                             (+ v (get-val q) 1)
+                             (* 2 (get-val r)))]
+                     (if (throws? kind v)
+                       (throw (js/Error. "throws"))
+                       v)))
+            pure (fn pure [i]
+                   (if (< i n-atoms)
+                     (.-state ^clj (atoms i))
+                     (try (calc pure (specs (- i n-atoms)))
+                          (catch :default _ -1))))
+            check (fn [k v]
+                    (when-not (or @stopped (= v (pure k)))
+                      (swap! bad conj [seed k v (pure k)]))
+                    v)
+            get-val (fn [i]
+                      (try @(@nodes i)
+                           (catch :default e
+                             ;; A deferred observer's error comes out of the
+                             ;; outermost run, i.e. this deref, after it.
+                             (if (= "observer" (.-message e))
+                               (try @(@nodes i)
+                                    (catch :default _ -1))
+                               -1))))
+            node-runs (atom {})
+            _ (dotimes [i n-rx]
+                (let [k (+ n-atoms i)
+                      spec (specs i)
+                      h (volatile! nil)
+                      f #(do (when (some? (.-watching ^clj @h))
+                               (swap! node-runs update k inc))
+                             (try (check k (calc get-val spec))
+                                  (catch :default e
+                                    (reset! threw true)
+                                    (throw e))))
+                      node (if (== 1 (peek spec))
+                             (rv/make-reaction f :auto-run true)
+                             (reaction (f)))]
+                  (vreset! h node)
+                  (when (== 1 (peek spec))
+                    (deref node))
+                  (swap! nodes conj node)))
+            active (atom #{})
+            run-counts (atom {})
+            observe (fn [i f]
+                      (when (contains? @active i)
+                        (swap! bad conj [seed :nested i]))
+                      (swap! active conj i)
+                      (swap! run-counts update i inc)
+                      (try (f)
+                           (finally (swap! active disj i))))
+            ;; An observer that throws (for some values) is a leaf: a run!
+            ;; that threw has no value of its own to check.
+            observe-throwing (fn [i f]
+                               (observe i #(let [v (f)]
+                                             (when (== 5 (mod v 17))
+                                               (reset! threw true)
+                                               (throw (js/Error. "observer")))
+                                             v)))
+            observers (vec (for [i (range 4)]
+                             (let [k (+ n-atoms (rnd n-rx))
+                                   c (rnd n-atoms)
+                                   ob (if (zero? (rnd 3)) observe-throwing observe)
+                                   f (if (zero? (rnd 2))
+                                       #(ob i (fn [] (check k (get-val k))))
+                                       #(ob i (fn [] (if (odd? @(atoms c))
+                                                       (check k (get-val k))
+                                                       0))))]
+                               ;; Its first run may throw.
+                               (doto (rv/make-reaction f :auto-run true)
+                                 (-> deref (try (catch :default _)))))))
+            step (fn [f]
+                   (reset! run-counts {})
+                   (reset! node-runs {})
+                   (reset! threw false)
+                   ;; A throwing run! throws out of swap! or flush.
+                   (try (f)
+                        (catch :default e
+                          (if @threw
+                            (reset! stopped true)
+                            (throw e))))
+                   (when-not @threw
+                     (when-not (and (zero? @#'rv/propagating)
+                                    (zero? @#'rv/runs-in-progress)
+                                    (nil? @#'rv/pending-runs))
+                       (swap! bad conj [seed :counters])))
+                   (when-not (or @threw @stopped)
+                     (doseq [[i n] @run-counts
+                             :when (> n 1)]
+                       (swap! bad conj [seed :runs i n]))
+                     (doseq [[k n] @node-runs
+                             :when (> n 1)]
+                       (swap! bad conj [seed :node-runs k n]))))]
+        (dotimes [_ 30]
+          (step #(swap! (atoms (rnd n-atoms)) + 1 (rnd 3)))
+          (when (zero? (rnd 2))
+            (step r/flush)))
+        (step r/flush)
+        (dotimes [i n-rx]
+          (let [k (+ n-atoms i)]
+            (check k (get-val k))))
+        (is (empty? @bad)
+            (str "seed " seed ": [seed node seen expected], [seed :nested observer], [seed :runs observer n], [seed :node-runs node n] or [seed :counters]"))
+        (doseq [o observers] (dispose o))
+        (doseq [n (subvec @nodes n-atoms)
+                :when (some? (.-auto-run ^clj n))]
+          (dispose n))))
     (is (= runs (running)))))
 
 (deftest test-from-reflex

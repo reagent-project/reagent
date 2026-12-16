@@ -82,6 +82,8 @@
   (binding [*ratom-context* obj]
     (f)))
 
+(declare watch-derefs-of-failed-run)
+
 (defn- deref-capture
   "Returns `(f)`, run with r as *ratom-context*.  Calls `_update-watching` on r with any
   `deref`ed atoms captured while f runs, if any differ from the
@@ -103,6 +105,9 @@
               (set! *ratom-context* r)
               (set! runs-in-progress (inc runs-in-progress))
               (f)
+              (catch :default e
+                (watch-derefs-of-failed-run r)
+                (throw e))
               (finally
                 (set! runs-in-progress (dec runs-in-progress))
                 (set! *ratom-context* outer)
@@ -112,6 +117,9 @@
     ;; Optimize common case where derefs occur in same order
     (when-not (arr-eq c (.-watching r))
       (._update-watching r c))
+    ;; Succeeded: see watch-derefs-of-failed-run.
+    (when (some? (.-okWatching r))
+      (set! (.-okWatching r) nil))
     res))
 
 (defn- notify-deref-watcher!
@@ -472,6 +480,7 @@
 ;; - caught
 ;; - f
 ;; - ratomGeneration
+;; - okWatching
 ;; - runAt
 ;; - running?
 ;; - state
@@ -480,7 +489,7 @@
 (deftype Reaction [f ^:mutable state ^:mutable ^boolean dirty? ^boolean nocache?
                    ^:mutable watching ^:mutable watches ^:mutable auto-run
                    ^:mutable caught ^:mutable runAt ^:mutable changedAt
-                   ^:mutable ^boolean running?]
+                   ^:mutable ^boolean running? ^:mutable okWatching]
   IAtom
   IReactiveAtom
 
@@ -736,6 +745,7 @@
       ;; Like a new reaction: a later deref runs f again instead of
       ;; rethrowing an error caught before dispose.
       (set! caught nil)
+      (set! okWatching nil)
       (when (some? wg)
         (dotimes [i (alength wg)]
           (-remove-watch (aget wg i) this)))
@@ -769,6 +779,54 @@
       (do (set! rea-queue left)
           (batch/schedule))
       (set! rea-queue (.concat left rea-queue)))))
+
+(defn- dispose-unwatched!
+  "Disposes the plain reactions in c that nothing watches, e.g. those a
+  run! or a component's first render derefed before it threw: nothing else
+  would dispose them, and they would keep watching their atoms."
+  [c]
+  (dotimes [i (alength c)]
+    (let [^clj x (aget c i)]
+      (when (and (instance? Reaction x)
+                 (nil? (.-auto-run x))
+                 (some? (.-watching x))
+                 (empty? (.-watches x)))
+        (dispose! x)))))
+
+(defn- watch-derefs-of-failed-run
+  "Makes r also watch what its run derefed before it threw, so it re-runs and
+  recovers when that changes: what its last successful run derefed, which
+  the run may not have reached, so that isn't disposed while r fails, and
+  what the failed run derefed. Not what earlier failed runs derefed, so
+  the watches don't grow while r keeps failing. Only for a reaction that
+  something holds: a plain reaction is held by its derefer, which watches
+  it despite the error, and a run! by whoever disposes it. For a new run!
+  (e.g. its first run threw) or run-in-reaction's reaction (a component's
+  first render, no f yet), which watch nothing, disposes what the run
+  derefed instead, if nothing else watches it."
+  [^Reaction r]
+  (let [c (.-captured r)
+        w (.-watching r)]
+    (if (and (some? (.-f r))
+             (or (some? w) (nil? (.-auto-run r))))
+      (let [base (if-some [ok (.-okWatching r)]
+                   ok
+                   (let [ok (if (nil? w) (array) w)]
+                     (set! (.-okWatching r) ok)
+                     ok))
+            new (if (nil? c)
+                  base
+                  (let [u (aclone base)]
+                    (dotimes [i (alength c)]
+                      (let [x (aget c i)]
+                        (when (== -1 (.indexOf u x))
+                          (.push u x))))
+                    u))]
+        (when-not (or (arr-eq new w)
+                      (and (nil? w) (zero? (alength new))))
+          (._update-watching r new)))
+      (when (some? c)
+        (dispose-unwatched! c)))))
 
 (defn- run-pending!
   "Runs the auto-run reactions _handle-change deferred, unless something
@@ -842,7 +900,7 @@
   A reaction that is used again after dispose and then disposed again runs
   it again, so it should work when called more than once."
   [f & {:keys [auto-run on-set on-dispose]}]
-  (let [reaction (->Reaction f nil true false nil nil nil nil 0 0 false)]
+  (let [reaction (->Reaction f nil true false nil nil nil nil 0 0 false nil)]
     (._set-opts reaction {:auto-run auto-run
                           :on-set on-set
                           :on-dispose on-dispose})
