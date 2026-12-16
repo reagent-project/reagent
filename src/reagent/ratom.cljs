@@ -101,23 +101,6 @@
 ;; reactions never watch them (their -deref doesn't register them with
 ;; notify-deref-watcher!; a cursor's inner Reaction is registered instead), so
 ;; nothing reads changedAt on them.
-(defn- notify-from
-  "Calls the watch fns in array a (key, fn pairs) from index i on. A watch fn
-  that throws (a run! that runs synchronously) doesn't stop the rest: they are
-  called first, then the first error is rethrown and later ones are dropped."
-  [this a i len old new skip]
-  (loop [i i]
-    (when (< i len)
-      (let [k (aget a i)]
-        (when-not (identical? k skip)
-          (try
-            ((aget a (inc i)) k this old new)
-            (catch :default e
-              (try (notify-from this a (+ 2 i) len old new skip)
-                   (catch :default _))
-              (throw e))))
-        (recur (+ 2 i))))))
-
 (defn- notify-w
   ([this old new] (notify-w this old new nil))
   ([^clj this old new skip]
@@ -129,7 +112,12 @@
                   (set! (.-watchesArr this)))
              w)
          len (alength a)]
-     (notify-from this a 0 len old new skip))))
+     (loop [i 0]
+       (when (< i len)
+         (let [k (aget a i)]
+           (when-not (identical? k skip)
+             ((aget a (inc i)) k this old new)))
+         (recur (+ 2 i)))))))
 
 (defn- pr-atom [a writer opts s v]
   (-write writer (str "#object[reagent.ratom." s " "))
@@ -613,32 +601,29 @@
   IHash
   (-hash [this] (goog/getUid this)))
 
-(defn- run-queue
-  "Runs the queued reactions in q from index i on. One that throws (through a
-  run! watching it) doesn't stop the rest: they stay dirty and would ignore
-  later changes. The rest of q and of the queue are run first, then the first
-  error is rethrown and later ones are dropped."
-  [q i]
-  (let [len (alength q)]
-    (loop [i i]
-      (when (< i len)
-        (let [^Reaction r (aget q i)]
-          (try
-            (._queued-run r)
-            (catch :default e
-              (try (run-queue q (inc i))
-                   (catch :default _))
-              (try (flush!)
-                   (catch :default _))
-              (throw e))))
-        (recur (inc i))))))
+(defn- requeue-rest!
+  "Puts the reactions in q from index i on back in front of the queue. They
+  are still dirty, so they would ignore later changes if dropped."
+  [^js q i]
+  (let [left (.slice q i)]
+    (if (nil? rea-queue)
+      (do (set! rea-queue left)
+          (batch/schedule))
+      (set! rea-queue (.concat left rea-queue)))))
 
 (defn flush! []
   (loop []
     (let [q rea-queue]
       (when-not (nil? q)
         (set! rea-queue nil)
-        (run-queue q 0)
+        (dotimes [i (alength q)]
+          (let [^Reaction r (aget q i)]
+            (try
+              (._queued-run r)
+              (catch :default e
+                ;; A run! watching r threw. The rest run in the next flush.
+                (requeue-rest! q (inc i))
+                (throw e)))))
         (recur)))))
 
 (set! batch/ratom-flush flush!)

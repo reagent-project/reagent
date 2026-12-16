@@ -272,7 +272,7 @@
     (dispose t)
     (is (= runs (running)))))
 
-(deftest flush-runs-rest-of-queue-when-run-throws
+(deftest flush-requeues-rest-when-run-throws
   ;; https://github.com/reagent-project/reagent/issues/731
   (let [runs (running)
         x (rv/atom 0)
@@ -283,7 +283,8 @@
         o (run! (swap! seen conj @b))]
     (swap! x inc)
     (is (thrown-with-msg? js/Error #"boom" (r/flush)))
-    (is (= [1 2] @seen) "b runs although t threw before it in the flush")
+    (r/flush)
+    (is (= [1 2] @seen) "b runs in the next flush")
     (swap! x inc)
     (r/flush)
     (is (= [1 2 3] @seen) "b runs on the next change")
@@ -291,40 +292,24 @@
     (dispose o)
     (is (= runs (running)))))
 
-(deftest flush-throws-first-error
+(deftest flush-throws-each-error-in-turn
   (let [runs (running)
         x (rv/atom 0)
         a (reaction (* 10 @x))
         b (reaction (inc @x))
+        c (reaction (- @x))
         t1 (run! (when (= 10 @a) (throw (js/Error. "first"))))
         t2 (run! (when (= 2 @b) (throw (js/Error. "second"))))
         seen (atom [])
-        o (run! (swap! seen conj @b))]
+        o (run! (swap! seen conj @c))]
     (swap! x inc)
     (is (thrown-with-msg? js/Error #"first" (r/flush)))
-    (is (= [1 2] @seen))
+    (is (thrown-with-msg? js/Error #"second" (r/flush)))
+    (r/flush)
+    (is (= [0 -1] @seen))
     (dispose t1)
     (dispose t2)
     (dispose o)
-    (is (= runs (running)))))
-
-(deftest throwing-run-during-notification-notifies-other-watchers
-  ;; https://github.com/reagent-project/reagent/issues/731
-  (let [runs (running)
-        x (rv/atom 0)
-        t1 (run! (when (= 1 @x) (throw (js/Error. "first"))))
-        t2 (run! (when (= 1 @x) (throw (js/Error. "second"))))
-        seen (atom [])
-        r (run! (swap! seen conj @x))]
-    (is (thrown-with-msg? js/Error #"first" (swap! x inc)))
-    (r/flush)
-    (is (= [0 1] @seen))
-    (swap! x inc)
-    (r/flush)
-    (is (= [0 1 2] @seen))
-    (dispose t1)
-    (dispose t2)
-    (dispose r)
     (is (= runs (running)))))
 
 (deftest test-from-reflex
