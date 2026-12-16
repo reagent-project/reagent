@@ -1,48 +1,182 @@
 # Controlled inputs
 
-Reagent uses async rendering which causes problems with controlled inputs. If
-the input element is created directly by Reagent (i.e. `[:input ...]` in hiccup), [a
-workaround](https://github.com/reagent-project/reagent/blob/master/src/reagent/impl/input.cljs)
-can be applied, but if the input is created by JS library (i.e. JSX `<input>`
-or React `create-element`), Reagent doesn't see
-the element so the workaround can't be applied.
+A controlled input is an `:input` or `:textarea` with `:value` and
+`:on-change`. In `:on-change`, store the typed text in the state, with
+`reset!`/`swap!` on a ratom or with re-frame `dispatch`:
 
-Due to async rendering, the DOM update doesn't occur during the event handler,
-but some time later. In certain cases, like when the cursor is not at the end
-of the input, updating the DOM input value causes the cursor to move to the
-end of the input. Without async rendering, browsers probably implement logic
-to keep the cursor position if the value is updated during event handler.
+```clojure
+[:input {:value @state
+         :on-change #(reset! state (.. % -target -value))}]
+```
 
-Reagent workaround works by changing the React input element into
-uncontrolled input (i.e. the DOM value is not updated by React). Instead
-Reagent will update DOM itself if the Reagent input value property changes.
-This enables Reagent to check the cursor position before updating the
-value, and if needed, save and restore the cursor position
-after updating the value.
+While the user types, the text in the input is what counts. Reagent writes
+`:value` into the input only when the input renders a value that
+`:on-change` didn't store, e.g. when the application clears the input.
 
-## Async state updates
+Unlike React, Reagent doesn't put `:value` back when `:on-change` leaves the
+state unchanged: the typed text stays in the input (Preact and Solid work the
+same way). To reject a change or to show something other than what was
+typed, say so in `:on-change`:
 
-If `:on-change` updates the state on a later tick, e.g. with re-frame
-`dispatch`, the state lags behind the typed text until the update arrives.
-Reagent checks the value right after the next render: if the state hasn't
-caught up by then, Reagent takes the change as rejected and writes the
-older value back to the input. Keys typed meanwhile can be lost, and IME
-composition (e.g. Korean) can end up with doubled or leftover letters. A
-re-render with the lagging state (e.g. when the parent re-renders) writes the
-older value too.
-([#676](https://github.com/reagent-project/reagent/issues/676))
+- [`r/reject-change!`](#rejecting-a-change) puts back the text the input had
+  before the change.
+- [`r/transform-change!`](#transforming-a-change) shows a transformed value
+  instead, e.g. upper-cased.
 
-Update the state of a controlled input synchronously, e.g. with re-frame
-`dispatch-sync` or by updating a ratom in `:on-change`.
+## Upgrading from Reagent 2
+
+Reagent 2 put the rendered `:value` back into the input a
+moment after a change that `:on-change` didn't store. When the state was
+updated later (e.g. re-frame `dispatch` with a busy event queue), that lost
+keystrokes ([#676](https://github.com/reagent-project/reagent/issues/676)), so it
+was removed. An input whose `:value` doesn't change after a change now keeps
+the typed text, which the state doesn't have: **what the user sees is no
+longer what your app stores or submits.**
+
+Find the inputs that relied on the revert and pick a fix:
+
+| Your input | Fix |
+|---|---|
+| Validates in `:on-change` and doesn't store a rejected value | Call `r/reject-change!` for the rejected value. |
+| Validates in a re-frame event handler | Validate in `:on-change` and call `r/reject-change!` ([example below](#rejecting-a-change)). |
+| re-com `input-text` with `:validation-regex` | Upgrade re-com to a version whose `:validation-regex` rejects with `r/reject-change!`. |
+| Uses another library whose `:on-change` you can't change | The library needs to call `r/reject-change!` or `r/transform-change!`. |
+| Truncates to a maximum length | Use the native `:max-length` attribute, or `r/transform-change!`. |
+| Transforms the text (upper-cases, filters) and stores it synchronously | Nothing to do, unless the result can equal the current state (e.g. a dropped character): then `r/transform-change!`. |
+| Transforms the text and stores it later (`dispatch`), or transforms in the event handler | Transform in `:on-change` with `r/transform-change!`, and store exactly that value. |
+| Has an `:on-change` that does nothing, to make the input read-only | Use `:read-only`. |
+
+Development builds [warn](#development-build-warning) about inputs that
+still show text their `:value` doesn't have after they lose focus. Tests that
+type a rejected value and check that it was reverted now see the typed text.
+
+## Rejecting a change
+
+To reject a change, call `r/reject-change!` with the event in `:on-change`.
+It puts the text the input had before the change back into it:
+
+```clojure
+[:input {:value @state
+         :on-change (fn [e]
+                      (let [v (.. e -target -value)]
+                        (if (re-matches #"\d*" v)
+                          (reset! state v)
+                          (r/reject-change! e))))}]
+```
+
+This also works when the state is updated later. With re-frame, validate in
+`:on-change` (the event handler doesn't see the input) and only dispatch
+accepted values:
+
+```clojure
+[:input {:value @(rf/subscribe [:digits])
+         :on-change (fn [e]
+                      (let [v (.. e -target -value)]
+                        (if (re-matches #"\d*" v)
+                          (rf/dispatch [:set-digits v])
+                          (r/reject-change! e))))}]
+```
+
+If the validation needs data from the app state, get it in the component
+with a subscription, so that `:on-change` can use it. If the event handler
+validates too, use the same function in both.
+
+## Transforming a change
+
+If `:on-change` changes the typed text (e.g. upper-cases or filters it) and
+stores it synchronously, storing the transformed value is enough: Reagent
+writes it when the input renders. Call `r/transform-change!` with the event
+and the transformed value when:
+
+- the state is updated later (e.g. re-frame `dispatch`). Otherwise the later
+  render of the transformed value looks like a new value from the
+  application, and writing it loses the keystrokes typed meanwhile.
+- the transformed value equals the current state (e.g. a dropped character).
+  Nothing is rendered then, and the typed text would stay.
+
+`r/transform-change!` writes the value into the input during `:on-change`.
+Store exactly that value:
+
+```clojure
+[:input {:value @(rf/subscribe [:code])
+         :on-change (fn [e]
+                      (let [v (str/upper-case (.. e -target -value))]
+                        (r/transform-change! e v)
+                        (rf/dispatch [:set-code v])))}]
+```
+
+Transform in `:on-change`, not in the re-frame event handler: Reagent only
+knows about the values `:on-change` sees.
+
+### IME composition
+
+While an IME composes text (e.g. Chinese pinyin, where `ni hao` becomes
+`你好`), `:on-change` sees the composition text. Changing it (e.g.
+upper-casing the pinyin letters), with `r/transform-change!` or through the
+state, breaks the composition. Store the text as typed while
+`(.. e -nativeEvent -isComposing)` is true; the next change after the
+composition transforms the whole text:
+
+```clojure
+:on-change (fn [e]
+             (let [v (.. e -target -value)]
+               (if (.. e -nativeEvent -isComposing)
+                 (rf/dispatch [:set-code v])
+                 (let [t (str/upper-case v)]
+                   (r/transform-change! e t)
+                   (rf/dispatch [:set-code t])))))
+```
+
+Setting the input's value yourself in `:on-change`
+(`(set! (.. e -target -value) v)`) works like `r/transform-change!`. Don't
+set a value from the last render (e.g. captured when the component
+rendered), or from state that is updated later: if keystrokes were typed since,
+it is older than the input, and writing it loses them.
+
+### Cursor
+
+When `:on-change` rejects or transforms a change, the cursor stays where the
+key was typed: at the same distance from the end of the text. If a key
+replaced a selected range and the change is rejected, the text comes back
+but the selection doesn't: the cursor is put where the range ended. To put the
+cursor somewhere else, e.g. at the end, do it after the event:
+
+```clojure
+(let [node (.-target e)
+      v (str/upper-case (.-value node))]
+  (r/transform-change! e v)
+  (r/after-render #(.setSelectionRange node (count v) (count v))))
+```
+
+## Development-build warning
+
+In development builds, Reagent logs a warning once per input if, a second
+after the input loses focus, it still shows text that its `:value` doesn't
+have:
+
+```text
+A controlled input (name) shows "1x2" but its :value is "12". ...
+```
+
+That usually means `:on-change` rejects or transforms a change by keeping
+the state unchanged; see [Upgrading from Reagent 2](#upgrading-from-reagent-2). The
+warning never changes the input. It can miss inputs: it only checks after the
+input loses focus, and not if the input is unmounted first (e.g. a form that
+is closed on submit). State that is updated more than a second after the
+input loses focus, or text kept on purpose (e.g. `"1."` while the state
+holds the number `1`), can trigger it too. To avoid that, keep the text as
+typed in the state (e.g. `"1."`) and parse it where the number is used.
 
 ## Known issues
 
-- With state updated on a later tick (e.g. re-frame `dispatch`), typed text
-  can be reverted as if it were rejected and keys can be lost, see
-  [Async state updates](#async-state-updates).
-- If `:on-change` rejects a change (keeps the value unchanged), the rendered
-  value is restored on the next render. Keys typed very quickly after it,
-  before that render, can be lost when the value is restored.
+- A new value from the application that equals a value typed earlier, while
+  the state still lags behind, isn't written. For example, with re-frame
+  and a busy event queue, the user types `x`, Backspace and `hi`, and
+  presses Enter, whose event handler clears the text. When the queued events
+  have run, the input renders the empty value, which Reagent takes for the
+  state catching up with the empty text typed earlier. The input keeps
+  showing `hi` while the state is empty. Reagent sees the same values as
+  when the state really lags behind, so it can't tell.
 - `email` and `number` inputs don't have the Selection API, so Reagent can't
   restore the cursor when it writes a different value to them. If
   `:on-change` changes the typed value of such an input, the cursor moves to
@@ -65,15 +199,35 @@ npm run e2e:page
 
 Then open http://127.0.0.1:8091.
 
+## How it works
+
+Reagent renders asynchronously: the DOM is updated some time after the
+event handler, not during it. Writing a value into an input moves the cursor
+to the end, so a controlled input that React updates later would make the
+cursor jump when typing in the middle, and could lose keystrokes typed before the
+render.
+
+So Reagent turns its controlled inputs into uncontrolled React inputs (React
+doesn't write the value) and writes the value itself when the input renders
+a new one, keeping the cursor at the same distance from the end
+([source](https://github.com/reagent-project/reagent/blob/master/src/reagent/impl/input.cljs)).
+It remembers the values `:on-change` has seen until the state catches up:
+while the state lags behind the typed text (e.g. a busy re-frame event
+queue), renders of those older values, also when something else re-renders
+the input (e.g. its parent), aren't written. After the input loses focus and
+renders again, Reagent forgets them: if a slow update lands after that, the
+input can briefly show an older value before the following renders catch up.
+
 ## JS libraries
 
 If a JS component (e.g. a text field from a component library) renders the
 input element, Reagent only sees the component and the workaround isn't
 applied. Such a controlled input behaves badly even when `:on-change` updates
 a ratom synchronously: the cursor jumps to the end when typing in the middle,
-fast typing loses keys, and IME input (e.g. Korean or Chinese) doubles letters.
-The test page under [Trying it out](#trying-it-out) shows this, next to the
-same component with Reagent's input passed to it.
+fast typing loses keystrokes, and IME input (e.g. Korean or Chinese) doubles letters.
+`r/reject-change!` and `r/transform-change!` don't work there either (they
+only warn). The test page under [Trying it out](#trying-it-out) shows this,
+next to the same component with Reagent's input passed to it.
 
 For JS libraries, usually the best solution is if the library provides an option to
 use custom component to create the input element, which enables

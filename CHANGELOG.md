@@ -1,5 +1,62 @@
 # Changelog
 
+## 3.0.0 (unreleased)
+
+Changes after the Unreleased 2.x section below.
+
+### Breaking: controlled inputs no longer revert rejected changes
+
+Controlled inputs (`:input` and `:textarea` with `:value` and `:on-change`)
+no longer lose keystrokes when the state is updated later, e.g. with re-frame
+`dispatch` while the event queue is busy, also with IME composition (e.g.
+Korean) ([#676](https://github.com/reagent-project/reagent/issues/676)).
+For that, Reagent no longer puts the rendered `:value` back when
+`:on-change` keeps the state unchanged: it can't tell a rejected change
+apart from state that is updated later.
+
+**Breaking:** an input whose `:value` doesn't change after a change now
+keeps the typed text, which the state doesn't have, so what the user sees
+is no longer what the app stores: a user can submit a value they never
+saw. This affects validation in a re-frame event handler, truncating to a
+maximum length, dropping characters, and re-com's `input-text` with
+`:validation-regex`. Development builds warn about such inputs once they
+lose focus (not about inputs that are submitted or unmounted without losing
+focus). Tests that check that a rejected value was reverted now see the
+typed text.
+
+To upgrade (a table by kind of input is in
+[Controlled inputs](doc/ControlledInputs.md#upgrading-from-reagent-2)):
+
+- Reject or transform the value inside `:on-change` with the new
+  `r/reject-change!` and `r/transform-change!`. This works with synchronous
+  and async state (e.g. re-frame `dispatch`), see
+  [Rejecting a change](doc/ControlledInputs.md#rejecting-a-change):
+
+  ```clojure
+  :on-change (fn [e]
+               (let [v (.. e -target -value)]
+                 (if (re-matches #"\d*" v)
+                   (rf/dispatch [:set-digits v])
+                   (r/reject-change! e))))
+  ```
+
+- re-com's `input-text` with `:validation-regex`: upgrade re-com to a
+  version that rejects with `r/reject-change!`. Other libraries whose
+  `:on-change` you can't change need the same fix.
+
+### Controlled inputs
+
+- New `reagent.core/reject-change!` and `reagent.core/transform-change!`
+  (see above), and a development-build warning for inputs that still show
+  text their `:value` doesn't have after they lose focus. Controlled inputs
+  now always get an `onBlur` handler from Reagent, which calls the
+  `:on-blur` given to them.
+- Fix IME composition (e.g. Korean) in controlled inputs whose state is
+  updated on a later tick (e.g. re-frame `dispatch`): composed letters were
+  doubled, e.g. "ㄹ리리에에이이ㅈ전전ㅌ트" for "리에이전트". With state
+  updated synchronously, this was fixed in 2.0.0.
+  [#587](https://github.com/reagent-project/reagent/issues/587)
+
 ## Unreleased
 
 **[compare](https://github.com/reagent-project/reagent/compare/v2.0.1...master)**
