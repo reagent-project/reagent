@@ -21,7 +21,7 @@ Three levels, and we commit to the first two:
 Notes:
 
 - The #568 fix reduces the need for level 2: a reaction throwing on inconsistent values was a consequence of the glitch, and with consistent values there are fewer transient throws to recover from.
-- In #728, most review findings came from the recovery work (`okWatching`, disposing after a failed first run, the Suspense trade-off), not from the #568 fix itself. Recovery is where the complexity is, so weigh further work on it against level 3.
+- In the #728 review (2026-12-16/17), every regression found needed either a throw or a reaction cycle: the lost dependency, the Suspense disposal and the scheduling gap need a throw, the stack overflow needs two reactions that watch each other. None was on the path without exceptions and cycles, which is the path the random graph test checks. Only the Suspense one came from the recovery work (`okWatching`, disposing after a failed first run); the others came from the #568 mechanisms (`_refresh`, deferred runs).
 
 ## Decisions
 
