@@ -69,6 +69,7 @@
   [[:table "Table mount/unmount (class + fn compiler)"]
    [:reactions "Reactions create/dispose (no React)"]
    [:reactions-update "Reactions with changing deps (no React)"]
+   [:swap "swap! of a ratom alone (no React)"]
    [:args "Component argument count 1-8 (class + fn compiler)"]
    [:call-render "Render fn call: unrolled vs .apply (no React)"]
    [:as-element "as-element (class, fn, defc)"]
@@ -90,7 +91,13 @@
          :f #(mount/table-once container nil rows cols)}
         {:name (str "table-fn " table-name)
          :setup #(mount/init-data! rows cols)
-         :f #(mount/table-once container fn-compiler rows cols)}])
+         :f #(mount/table-once container fn-compiler rows cols)}
+        {:name (str "table-class " table-name " update")
+         :setup #(mount/init-data! rows cols)
+         :f #(mount/table-update-once container nil rows cols 4)}
+        {:name (str "table-fn " table-name " update")
+         :setup #(mount/init-data! rows cols)
+         :f #(mount/table-update-once container fn-compiler rows cols 4)}])
      (when (selected :reactions)
        [{:name (str "reactions " reactions "x" deps)
          :f #(mount/reactions-once reactions deps)}])
@@ -105,7 +112,17 @@
         ;; About the same number of derefs per toggle as the x10 scenarios.
         (let [n (quot reactions 30)]
           {:name (str "reactions-update " n "x300, 1 changes")
-           :f #(mount/reactions-update-once n 300 1 4)})])
+           :f #(mount/reactions-update-once n 300 1 4)})
+        {:name (str "reactions-update " reactions "x3 clean reactions")
+         :f #(mount/reactions-mid-once reactions 3 4)}
+        (let [n (quot reactions 4)]
+          {:name (str "glitch diamond " n " rows")
+           :f #(mount/glitch-diamond-once n 50 4)})])
+     (when (selected :swap)
+       [{:name "swap! 1M, no watches"
+         :f #(mount/swap-once 1000000 0)}
+        {:name "swap! 1M, 1 watch"
+         :f #(mount/swap-once 1000000 1)}])
      (when (selected :args)
        (for [[compiler-name compiler] [["class" nil] ["fn" fn-compiler]]
              k args/arg-counts]
@@ -295,7 +312,7 @@
 (defn ^:export run
   "For scripting from the console or Playwright: runs with the given options
   (JS object, missing keys use the defaults; groups: array of
-  \"table\"/\"reactions\"/\"reactions-update\"/\"args\"/\"call-render\"/\"as-element\"/\"diff\",
+  \"table\"/\"reactions\"/\"reactions-update\"/\"swap\"/\"args\"/\"call-render\"/\"as-element\"/\"diff\",
   default all but \"args\" and \"call-render\"),
   returns a Promise of the results as JS."
   [js-opts]

@@ -88,6 +88,23 @@
     (.then (wait-until cursors-disposed?)
            (fn [] {:mount (- t1 t0) :unmount (- (now) t1)}))))
 
+(defn table-update-once
+  "Resolves to {:update ms}: the time for `toggles` changes of the selected
+  cell, each rendered synchronously. Every cell re-renders and derefs its
+  cursor, a reaction that didn't change."
+  [container compiler rows cols toggles]
+  (let [root (rdomc/create-root container)
+        _ (reset! selected nil)
+        _ (react-dom/flushSync #(rdomc/render root [table rows cols] compiler))
+        t0 (now)]
+    (dotimes [i toggles]
+      (reset! selected [i i])
+      (r/flush))
+    (let [t (- (now) t0)]
+      (rdomc/unmount root)
+      (.then (wait-until cursors-disposed?)
+             (fn [] {:update t})))))
+
 ;;; Reactions only
 
 (defn reactions-once [n k]
@@ -141,3 +158,89 @@
       (dotimes [i (alength rs)]
         (r/dispose! (aget rs i)))
       (js/Promise.resolve {:update t}))))
+
+;;; Reactions derefing clean reactions
+
+(defn reactions-mid-once
+  "Resolves to {:update ms}: the time for `toggles` changes of the switch.
+  Each of the n auto-run reactions derefs the switch and k reactions of its
+  own (each derefing one atom) that don't change, so every toggle reruns the
+  n reactions and each derefs k clean reactions after a ratom change."
+  [n k toggles]
+  (let [pool-size 1000
+        atoms (into-array (repeatedly pool-size #(r/atom 0)))
+        switch (r/atom 0)
+        rs (into-array
+            (for [i (range n)]
+              (let [mids (into-array
+                          (for [j (range k)]
+                            (let [a (aget atoms (mod (+ (* i k) j) pool-size))]
+                              (ratom/make-reaction #(inc @a)))))
+                    rx (ratom/make-reaction
+                        (fn []
+                          (loop [j 0 acc @switch]
+                            (if (== j k)
+                              acc
+                              (recur (inc j) (+ acc @(aget mids j))))))
+                        :auto-run true)]
+                (ratom/run rx)
+                rx)))
+        t0 (now)]
+    (dotimes [_ toggles]
+      (swap! switch inc))
+    (let [t (- (now) t0)]
+      (dotimes [i (alength rs)]
+        (r/dispose! (aget rs i)))
+      (js/Promise.resolve {:update t}))))
+
+;;; Glitch reruns (#568)
+
+(defn glitch-diamond-once
+  "Resolves to {:update ms}: the time for `toggles` changes of x. Each of
+  the n rows has a reaction z that derefs x and, once x is positive, a
+  chain x -> a -> b of its own, and z does `work` iterations of busywork.
+  z's watch on x is added before a's, so a change of x reaches z first:
+  without the #568 fix z runs twice per change, once with a stale b."
+  [n work toggles]
+  (let [x (r/atom 0)
+        rs (into-array
+            (for [_ (range n)]
+              (let [a (ratom/make-reaction #(+ @x 10))
+                    b (ratom/make-reaction #(- @a 10))
+                    z (ratom/make-reaction
+                       (fn []
+                         (let [xv @x]
+                           (if (pos? xv)
+                             (loop [i 0 acc @b]
+                               (if (== i work)
+                                 acc
+                                 (recur (inc i) (+ acc (bit-and i xv)))))
+                             xv))))
+                    obs (ratom/make-reaction #(deref z) :auto-run true)]
+                (ratom/run obs)
+                obs)))]
+    ;; z starts to deref b only now, after its watch on x
+    (swap! x inc)
+    (ratom/flush!)
+    (let [t0 (now)]
+      (dotimes [_ toggles]
+        (swap! x inc)
+        (ratom/flush!))
+      (let [t (- (now) t0)]
+        (dotimes [i (alength rs)]
+          (r/dispose! (aget rs i)))
+        (js/Promise.resolve {:update t})))))
+
+;;; swap! alone
+
+(defn swap-once
+  "Resolves to {:update ms}: the time for n swap!s of a ratom with `watches`
+  no-op watches."
+  [n watches]
+  (let [a (r/atom 0)]
+    (dotimes [i watches]
+      (add-watch a i (fn [_ _ _ _])))
+    (let [t0 (now)]
+      (dotimes [_ n]
+        (swap! a inc))
+      (js/Promise.resolve {:update (- (now) t0)}))))
