@@ -74,9 +74,12 @@ separately.
 - Fix a reaction that throws not running again when an atom it derefed
   before throwing changes. While it fails, it watches what its last
   successful run derefed and what its latest run derefed, and it may notify
-  its watchers more than once per change. A component's first render or a
-  `run!`'s first run that throws now disposes the reactions it derefed that
-  nothing else watches, instead of leaving them watching their atoms.
+  its watchers more than once per change. A `run!`'s first run that throws
+  now disposes the reactions it derefed that nothing else watches, instead
+  of leaving them watching their atoms. A component's first render that
+  throws disposes only those that threw too: the others are kept, as
+  before, so that a component that suspends finds them again when React
+  renders it again.
   [#728](https://github.com/reagent-project/reagent/pull/728)
 - Fix the watchers of a reaction that throws not being notified when its
   previous value was `false`.

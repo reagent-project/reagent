@@ -839,7 +839,9 @@
 (deftest throwing-first-run-disposes-what-it-derefed
   ;; A component's first render or a run!'s first run that throws watches
   ;; nothing, so nothing would dispose the reactions it derefed: b, which
-  ;; also threw and watches what it derefed, or c, which succeeded.
+  ;; also threw and watches what it derefed, or for a run!, c, which
+  ;; succeeded. A render keeps c: it may have suspended, see
+  ;; first-render-that-suspends-keeps-derefed-track.
   (let [runs (running)
         a (rv/atom 0)
         b (reaction (when (zero? @a) (throw (js/Error. "b"))) @a)
@@ -853,8 +855,91 @@
     (is (thrown-with-msg? js/Error #"render"
                           (rv/run-in-reaction (fn [] @c (throw (js/Error. "render")))
                                               obj "rat" (fn [_]) {})))
-    (is (= runs (running)) "first render threw, derefed reaction didn't")
+    (is (= (inc runs) (running)) "first render threw: c is kept")
+    (dispose c)
+    (is (thrown-with-msg? js/Error #"run"
+                          (run! @c (throw (js/Error. "run")))))
+    (is (= runs (running)) "first run of a run! threw, derefed reaction didn't")
     (is (nil? (gobj/get obj "rat")))))
+
+(deftest latent-cycle-deref-during-unrelated-change
+  ;; b and c watch each other after x changed (as in latent-cycle-settles).
+  ;; A change of y then runs o, which derefs b while neither b nor c is
+  ;; dirty or running: refreshing them mustn't recurse forever.
+  (let [runs (running)
+        x (rv/atom false)
+        y (rv/atom 0)
+        bh (atom nil)
+        c (reaction (if @x (do @@bh 1) 0))
+        b (reaction (do @c 5))
+        _ (reset! bh b)
+        seen (atom [])
+        o (run! (swap! seen conj [@y @b]))]
+    (swap! x not)
+    (r/flush)
+    (is (nil? (try (swap! y inc) nil (catch :default e e))))
+    (is (nil? (try (r/flush) nil (catch :default e e))))
+    (is (= [[0 5] [1 5]] @seen))
+    (dispose o)
+    (dispose c)
+    (is (= runs (running)))))
+
+(deftest derefer-catching-error-from-refresh-keeps-dependency
+  ;; t is deferred while q runs. q's change runs qr, whose swap! of k runs d
+  ;; in the middle of the change. d derefs w: bringing w up to date runs t,
+  ;; which throws out of the deref, and d catches it. d still depends on w,
+  ;; so it runs again when t recovers.
+  (let [runs (running)
+        x (rv/atom 0)
+        z (rv/atom 0)
+        k (rv/atom 0)
+        a (reaction (* 10 @x))
+        t (run! (let [v @a]
+                  (when (= 10 v) (throw (js/Error. "boom")))
+                  v))
+        w (reaction @t)
+        q (reaction (when (pos? @z) @a))
+        seen (atom [])
+        d (run! @k (swap! seen conj (try @w (catch :default _ :err))))
+        qr (run! (when (= 10 @q) (swap! k inc)))]
+    (is (= [0] @seen))
+    (swap! z inc)
+    (swap! x inc)
+    (is (thrown-with-msg? js/Error #"boom" (r/flush)))
+    (is (= [0 :err] @seen))
+    (swap! x inc)
+    (r/flush)
+    (is (= 20 @t))
+    (is (= [0 :err 20] @seen) "d runs again when t recovers")
+    (dispose d)
+    (dispose qr)
+    (dispose t)
+    (is (= runs (running)))))
+
+(deftest first-render-that-suspends-keeps-derefed-track
+  ;; A component that suspends throws from its first render, and React
+  ;; renders it again when the Promise resolves. The Promise made by the
+  ;; track must be the same one then, or the component suspends forever.
+  ;; The track derefs a ratom: one that derefs nothing isn't disposed.
+  (let [calls (atom 0)
+        user-id (rv/atom 1)
+        load (fn []
+               (swap! calls inc)
+               @user-id
+               (js/Promise. (fn [_ _])))
+        tr (r/track load)
+        obj #js {}
+        render (fn [] (throw @tr))
+        suspend (fn []
+                  (try (rv/run-in-reaction render obj "rat" (fn [_]) {})
+                       nil
+                       (catch :default p p)))
+        p1 (suspend)
+        p2 (suspend)]
+    (is (instance? js/Promise p1))
+    (is (identical? p1 p2) "the retry gets the same Promise")
+    (is (= 1 @calls))
+    (some-> (.-reaction ^clj tr) dispose)))
 
 (defn- lcg
   "Deterministic random ints: ((lcg seed) n) is in [0, n)."
