@@ -1003,6 +1003,11 @@
   ;; change runs it again, like a new one: that run isn't counted. After
   ;; each step that didn't throw, nothing is propagating, running or
   ;; deferred.
+  ;; After the steps, a seed where nothing threw must be at rest and
+  ;; consistent: nothing queued, and every watched reaction and every
+  ;; observer clean, with the value the atoms give. A seed where something
+  ;; threw must get there once the atoms have changed again without an
+  ;; error.
   (let [runs (running)]
     (dotimes [seed 60]
       (let [rnd (lcg seed)
@@ -1078,15 +1083,22 @@
                                                (reset! threw true)
                                                (throw (js/Error. "observer")))
                                              v)))
+            ;; What each observer's latest run saw, and what it observes:
+            ;; [node atom], atom is nil for one that always derefs node.
+            last-seen (atom {})
+            obs-info (atom [])
             observers (vec (for [i (range 4)]
                              (let [k (+ n-atoms (rnd n-rx))
                                    c (rnd n-atoms)
                                    ob (if (zero? (rnd 3)) observe-throwing observe)
-                                   f (if (zero? (rnd 2))
-                                       #(ob i (fn [] (check k (get-val k))))
-                                       #(ob i (fn [] (if (odd? @(atoms c))
-                                                       (check k (get-val k))
-                                                       0))))]
+                                   always (zero? (rnd 2))
+                                   seen! (fn [v] (swap! last-seen assoc i v) v)
+                                   f (if always
+                                       #(ob i (fn [] (seen! (check k (get-val k)))))
+                                       #(ob i (fn [] (seen! (if (odd? @(atoms c))
+                                                              (check k (get-val k))
+                                                              0)))))]
+                               (swap! obs-info conj [k (when-not always c)])
                                ;; Its first run may throw.
                                (doto (rv/make-reaction f :auto-run true)
                                  (-> deref (try (catch :default _)))))))
@@ -1111,17 +1123,66 @@
                        (swap! bad conj [seed :runs i n]))
                      (doseq [[k n] @node-runs
                              :when (> n 1)]
-                       (swap! bad conj [seed :node-runs k n]))))]
+                       (swap! bad conj [seed :node-runs k n]))))
+            quiet? (fn [f] (try (f) true (catch :default _ false)))
+            ;; What is wrong while nothing is going on: something left
+            ;; queued or counted, or a reaction that something watches (or
+            ;; an observer) that is dirty or whose value isn't what the
+            ;; atoms give.
+            stale (fn []
+                    (concat
+                     (when-not (and (zero? @#'rv/propagating)
+                                    (zero? @#'rv/runs-in-progress)
+                                    (nil? @#'rv/pending-runs)
+                                    (nil? @#'rv/rea-queue))
+                       [[seed :settle-counters]])
+                     (for [i (range n-rx)
+                           :let [k (+ n-atoms i)
+                                 ^clj node (@nodes k)]
+                           :when (some? (.-watching node))
+                           :let [v (if (some? (.-caught node)) -1 (.-state node))]
+                           :when (or (.-dirty? node) (not= v (pure k)))]
+                       [seed :settle-node k v (pure k)])
+                     (for [i (range (count observers))
+                           :let [^clj o (observers i)
+                                 [k c] (@obs-info i)]
+                           :when (some? (.-watching o))
+                           :let [expected (if (or (nil? c)
+                                                  (odd? (.-state ^clj (atoms c))))
+                                            (pure k)
+                                            0)]
+                           :when (or (.-dirty? o) (not= expected (@last-seen i)))]
+                       [seed :settle-observer i (@last-seen i) expected])))]
         (dotimes [_ 30]
           (step #(swap! (atoms (rnd n-atoms)) + 1 (rnd 3)))
           (when (zero? (rnd 2))
             (step r/flush)))
         (step r/flush)
+        (if-not @stopped
+          (swap! bad into (stale))
+          ;; After an error nothing promises consistent values right away:
+          ;; a run! that throws inside a notification skips the rest of
+          ;; the watches for that change (#736). But nothing is broken for
+          ;; good: once every atom has changed again and nothing threw,
+          ;; everything is consistent. A round where something throws, or
+          ;; where a reaction whose watches were skipped didn't change,
+          ;; doesn't count, so this tries a few.
+          (loop [n 1]
+            (let [quiet (and (every? true? (mapv (fn [a]
+                                                   (quiet? #(swap! a + 1 (rnd 3))))
+                                                 atoms))
+                             (quiet? r/flush))
+                  s (when quiet (stale))]
+              (cond
+                (and quiet (empty? s)) nil
+                (< n 20) (recur (inc n))
+                quiet (swap! bad into s)
+                :else (swap! bad conj [seed :never-quiet])))))
         (dotimes [i n-rx]
           (let [k (+ n-atoms i)]
             (check k (get-val k))))
         (is (empty? @bad)
-            (str "seed " seed ": [seed node seen expected], [seed :nested observer], [seed :runs observer n], [seed :node-runs node n] or [seed :counters]"))
+            (str "seed " seed ": [seed node seen expected], [seed :nested observer], [seed :runs observer n], [seed :node-runs node n], [seed :counters], [seed :settle-counters], [seed :settle-node node value expected], [seed :settle-observer observer seen expected] or [seed :never-quiet]: " (pr-str @bad)))
         (doseq [o observers] (dispose o))
         (doseq [n (subvec @nodes n-atoms)
                 :when (some? (.-auto-run ^clj n))]
