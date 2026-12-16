@@ -55,6 +55,9 @@ separately.
 - Fix `run!` and other `:auto-run true` reactions running twice for one
   change when they deref both an atom and a reaction of that atom.
   [#696](https://github.com/reagent-project/reagent/issues/696)
+- Fix `r/flush` skipping the frame's renders and `after-render` fns when a
+  `run!` throws in it.
+  [#728](https://github.com/reagent-project/reagent/pull/728)
 - Fix `reactify-component` with the function components compiler: it now
   returns a function component, so hooks work.
   [#548](https://github.com/reagent-project/reagent/issues/548)

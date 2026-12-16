@@ -242,6 +242,21 @@
         (dispose r)))
     (is (= runs (running)))))
 
+(deftest flush-renders-and-runs-after-render-even-if-ratom-flush-throws
+  ;; A run! that throws in the flush doesn't skip the frame's renders and
+  ;; after-render fns.
+  (let [runs (running)
+        x (rv/atom 0)
+        a (reaction (* 10 @x))
+        t (run! (when (= 10 @a) (throw (js/Error. "boom"))))
+        ran (atom false)]
+    (swap! x inc)
+    (r/after-render #(reset! ran true))
+    (is (thrown-with-msg? js/Error #"boom" (r/flush)))
+    (is (true? @ran))
+    (dispose t)
+    (is (= runs (running)))))
+
 (deftest test-from-reflex
   (let [runs (running)]
     (let [!counter (rv/atom 0)
