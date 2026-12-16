@@ -242,6 +242,21 @@
         (dispose r)))
     (is (= runs (running)))))
 
+(deftest reaction-that-throws-notifies-watchers
+  ;; The state of a reaction that throws is the error, so its watchers are
+  ;; notified even when its previous value was false.
+  (let [runs (running)
+        x (rv/atom false)
+        e (reaction (if @x (throw (js/Error. "boom")) false))
+        seen (atom [])
+        o (run! (swap! seen conj (try @e (catch :default _ :err))))]
+    (is (= [false] @seen))
+    (reset! x true)
+    (r/flush)
+    (is (= [false :err] @seen))
+    (dispose o)
+    (is (= runs (running)))))
+
 (deftest flush-renders-and-runs-after-render-even-if-ratom-flush-throws
   ;; A run! that throws in the flush doesn't skip the frame's renders and
   ;; after-render fns.
