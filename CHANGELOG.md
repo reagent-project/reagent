@@ -55,6 +55,9 @@ separately.
 - Fix `run!` and other `:auto-run true` reactions running twice for one
   change when they deref both an atom and a reaction of that atom.
   [#696](https://github.com/reagent-project/reagent/issues/696)
+- Fix the watchers of a reaction that throws not being notified when its
+  previous value was `false`.
+  [#735](https://github.com/reagent-project/reagent/pull/735)
 - Fix `r/flush` skipping the frame's renders and `after-render` fns when a
   `run!` throws in it.
   [#734](https://github.com/reagent-project/reagent/pull/734)

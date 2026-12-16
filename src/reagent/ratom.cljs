@@ -497,7 +497,10 @@
       (catch :default e
         (set! state e)
         (set! caught e)
-        (set! dirty? false))))
+        (set! dirty? false)
+        ;; The new state, so watchers are notified even when the old state
+        ;; was false.
+        e)))
 
   (_run [this check]
     (._run-skip this check nil))
