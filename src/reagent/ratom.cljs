@@ -51,9 +51,10 @@
 ;;   for when the first one was deferred runs them. A flush! that ends with
 ;;   deferred runs left asks for another.
 ;; A run! that throws while running synchronously throws out of the
-;; notification, and the atom's later watches aren't notified. That is a
-;; known gap, the same as before these rules: see
-;; https://github.com/reagent-project/reagent/issues/731
+;; notification, and the atom's later watches aren't notified of that
+;; change. That is a known gap, the same as before these rules, left as is
+;; to keep error handling off the path of every swap! (#736). The next
+;; change reaches them.
 
 (defonce ^:private -running (clojure.core/atom 0))
 

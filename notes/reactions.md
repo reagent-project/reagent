@@ -59,6 +59,14 @@ Found reading the code in the #728 review (2026-12-16). Not reproduced with a te
 - Fix, if it turns up: keep the real number of running reactions apart from the value `notify-changed!` zeroes, and check that one in `flush!`. This adds work to every `swap!` of a watched ratom, which is where the #728 benchmark already showed a cost (`swap` group), so measure it.
 - Existing test for the direct case (a `flush!` called from y's body): `deferred-runs-wait-for-the-running-reaction`.
 
+### A `run!` that throws inside a notification skips the atom's later watchers
+
+Decided in #736 (2026-12-17), not a finding to raise again.
+
+A `run!` that runs synchronously inside a ratom's notification and throws ends `notify-w`'s loop, so the ratom's remaining watchers aren't notified of that change. They aren't left dirty, and the next change reaches them. Left as is: a fix would put error handling on the path of every `swap!` of a watched ratom. The test `throwing-auto-run-during-notification` shows it, and is there to check that later changes get through again.
+
+By the contract above this is a level 1 gap that we accept for the cost of fixing it.
+
 ### A `do-before-flush` fn that throws leaves the queues unscheduled
 
 Noticed 2026-12-17, from reading `batching.cljs`. Not reproduced.
@@ -69,5 +77,5 @@ Noticed 2026-12-17, from reading `batching.cljs`. Not reproduced.
 
 Same on master, found in the #728 review, each with a failing test in the issue:
 
-- [#731](https://github.com/reagent-project/reagent/issues/731): `flush!` drops the rest of the queue when a `run!` throws in it. The dropped reactions stay dirty and ignore later changes. The same in `notify-w`: a `run!` that throws synchronously inside an atom's notification skips the atom's remaining watchers for that change. The test `throwing-auto-run-during-notification` shows it, and is there to check that later changes get through again. Both are level 1 bugs by the contract above. Fix them together, and measure `swap!`: `notify-w` is on its path.
+- [#731](https://github.com/reagent-project/reagent/issues/731), fixed in #736 (2026-12-17): `flush!` dropped the rest of the queue when a `run!` threw in it. It now puts the rest back in the queue and rethrows, so they run in the next flush. The `notify-w` half was left on purpose, see "Known gaps".
 - [#732](https://github.com/reagent-project/reagent/issues/732): a reaction misses a change to a ratom it derefed earlier in the same run. The obvious fix can loop for a reaction that changes its own dependency on every run.

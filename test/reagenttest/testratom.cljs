@@ -310,8 +310,8 @@
   ;; An exception from a run! running inside an atom's notification is
   ;; thrown out of swap!. Later changes reach the atom's watches again.
   ;; The atom's later watches aren't notified of the change that threw:
-  ;; that isn't intended, it's what master does too, see
-  ;; https://github.com/reagent-project/reagent/issues/731
+  ;; a known gap, the same on master, left as is in
+  ;; https://github.com/reagent-project/reagent/pull/736
   (let [runs (running)
         x (rv/atom 0)
         t (run! (when (= 1 @x) (throw (js/Error. "boom"))))
@@ -319,7 +319,7 @@
         r (run! (swap! seen conj @x))]
     (is (thrown-with-msg? js/Error #"boom" (swap! x inc)))
     (r/flush)
-    (is (= [0] @seen) "r isn't notified of the change that threw (#731)")
+    (is (= [0] @seen) "r isn't notified of the change that threw (#736)")
     (swap! x inc)
     (r/flush)
     (is (= [0 2] @seen))
