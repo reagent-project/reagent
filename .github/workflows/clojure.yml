@@ -167,6 +167,8 @@ jobs:
   update-site:
     name: Update site
     runs-on: ubuntu-latest
+    # Normally a few minutes; lein retries a rate-limited Maven Central for an hour.
+    timeout-minutes: 20
     if: ${{ github.ref == 'refs/heads/master' }}
     needs: test
     environment: build-site
@@ -190,8 +192,12 @@ jobs:
         with:
           node-version-file: 'package.json'
 
-      # Restore only, the test jobs save these. The site build uses both
-      # shadow-cljs and lein (codox): restore both into ~/.m2.
+      # The site build uses both shadow-cljs and lein (codox): restore the
+      # shadow cache the test jobs save, then a site cache on top. The site
+      # cache is saved by this job, because no test job runs codox and its
+      # dependencies would otherwise come from Maven Central on every build
+      # (which rate limits runners with 429). On a miss it starts from the
+      # lein test cache.
       - name: Restore m2 (shadow-cljs)
         uses: actions/cache/restore@v6
         with:
@@ -199,12 +205,13 @@ jobs:
           key: ${{ runner.os }}-m2-shadow-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
           restore-keys: |
             ${{ runner.os }}-m2-shadow-
-      - name: Restore m2 (lein)
-        uses: actions/cache/restore@v6
+      - name: Cache m2 (site)
+        uses: actions/cache@v6
         with:
           path: ~/.m2
-          key: ${{ runner.os }}-m2-lein-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
+          key: ${{ runner.os }}-m2-site-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
           restore-keys: |
+            ${{ runner.os }}-m2-site-
             ${{ runner.os }}-m2-lein-
 
       - name: Install node deps
@@ -218,6 +225,7 @@ jobs:
   update-tagged-docs:
     name: Update docs
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: ${{ startsWith(github.ref,  'refs/tags/') }}
     needs: test
     environment: build-site
@@ -237,13 +245,15 @@ jobs:
           lein: 2.12.0
           cli: 1.12.8.1686
 
-      # Restore only, the lein test jobs save this (docs use lein codox).
-      - name: Restore m2 (lein)
+      # Restore only: the site cache (saved by update-site on master) has the
+      # codox dependencies, the lein test cache is the fallback.
+      - name: Restore m2 (site)
         uses: actions/cache/restore@v6
         with:
           path: ~/.m2
-          key: ${{ runner.os }}-m2-lein-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
+          key: ${{ runner.os }}-m2-site-${{ hashFiles('**/project.clj', 'shadow-cljs.edn', 'deps.edn') }}
           restore-keys: |
+            ${{ runner.os }}-m2-site-
             ${{ runner.os }}-m2-lein-
 
       - name: Build docs
