@@ -57,7 +57,7 @@ separately.
   [#696](https://github.com/reagent-project/reagent/issues/696)
 - Fix `r/flush` skipping the frame's renders and `after-render` fns when a
   `run!` throws in it.
-  [#728](https://github.com/reagent-project/reagent/pull/728)
+  [#734](https://github.com/reagent-project/reagent/pull/734)
 - Fix `reactify-component` with the function components compiler: it now
   returns a function component, so hooks work.
   [#548](https://github.com/reagent-project/reagent/issues/548)
