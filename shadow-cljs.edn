@@ -14,7 +14,10 @@
          :output-dir "target/shadow-cljs/resources/public/js"
          :asset-path "js"
          :source-map true
-         :compiler-options {:infer-externs :auto}
+         ;; Any compiler warning fails the build (the shadow-cljs-prod CI job
+         ;; runs `release test`), also :infer-warning from :infer-externs :auto.
+         :compiler-options {:infer-externs :auto
+                            :warnings-as-errors true}
          :ns-regexp "(reagenttest\\.test.*|reagent\\..*-test)"}
   ;; Test page for the Playwright specs in e2e/ (npm run test:e2e)
   :e2e {:target :browser

@@ -58,6 +58,10 @@ Before finishing a change, run the full suite in headless Chrome:
 npx shadow-cljs compile test && npx karma start test-environments/shadow-cljs-prod/karma.conf.js --single-run
 ```
 
+The `:test` build has `:warnings-as-errors`: any compiler warning in `src/`
+or `test/` (e.g. `:infer-warning`, type hint missing for interop) fails the
+build, here and in CI.
+
 ### All environments
 
 `./run-tests.sh` runs the tests in every environment under
