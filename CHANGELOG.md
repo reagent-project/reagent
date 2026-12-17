@@ -55,6 +55,32 @@ separately.
 - Fix `run!` and other `:auto-run true` reactions running twice for one
   change when they deref both an atom and a reaction of that atom.
   [#696](https://github.com/reagent-project/reagent/issues/696)
+- Fix a reaction or `run!` seeing a stale value of a reaction it derefs,
+  when that reaction's dependency has changed but it hasn't run yet, e.g.
+  when the deref is conditional and starts only after the atom changed. A
+  reaction now brings its dependencies up to date before using their
+  values, also when derefed outside of a reaction, so the first run after a
+  change sees consistent values and the extra run goes away.
+  [#568](https://github.com/reagent-project/reagent/issues/568)
+    - A dependency can now run earlier, during another reaction's deref
+      instead of in its own turn in the queue, so side effects in reactions
+      can happen in a different order.
+    - A `run!` notified while another reaction runs (e.g. because that one
+      derefed a reaction that changed) now runs after that run, once the
+      change has propagated, instead of nested inside it. If it throws, the
+      error comes out of the outermost `swap!`, `r/flush` or render, after
+      the other such `run!`s ran, instead of becoming the other reaction's
+      error.
+- Fix a reaction that throws not running again when an atom it derefed
+  before throwing changes. While it fails, it watches what its last
+  successful run derefed and what its latest run derefed, and it may notify
+  its watchers more than once per change. A `run!`'s first run that throws
+  now disposes the reactions it derefed that nothing else watches, instead
+  of leaving them watching their atoms. A component's first render that
+  throws disposes only those that threw too: the others are kept, as
+  before, so that a component that suspends finds them again when React
+  renders it again.
+  [#728](https://github.com/reagent-project/reagent/pull/728)
 - Fix the watchers of a reaction that throws not being notified when its
   previous value was `false`.
   [#735](https://github.com/reagent-project/reagent/pull/735)
