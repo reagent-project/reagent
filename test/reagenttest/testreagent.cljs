@@ -1581,13 +1581,14 @@
                    (throw p))))]
     (u/async
       (p/do
-        (u/with-render [div [:> react/Suspense {:fallback (r/as-element [:p "loading"])}
-                             [user]]]
-          (is (= "loading" (.-innerText div)))
+        ;; No fallback: with :npm-deps and advanced compilation Closure
+        ;; renames the prop inside React, and React doesn't see it.
+        (u/with-render [div [:> react/Suspense [user]]]
+          (is (= "" (.-innerText div)))
           (is (= 1 @calls))
           (@resolve-fn)
-          ;; React can wait some hundred ms before it replaces a fallback
-          (wait-until #(not= "loading" (.-innerText div)))
+          ;; React can wait some hundred ms before it shows the content
+          (wait-until #(not= "" (.-innerText div)))
           (is (= "user 1" (.-innerText div)))
           (is (= 1 @calls) "the retry got the same Promise"))
         (is (= runs (rv/running)))))))
