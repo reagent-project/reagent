@@ -33,7 +33,8 @@ A `run!`'s first run that throws disposes every unwatched plain reaction it dere
 - Cost: a reaction that succeeded inside a first render that then fails with a real error stays watching its atoms, as on master before #728.
 - Why not tell a suspension from an error: React 18 code throws the Promise itself, but React 19's `use` throws an internal error object, and there is no public way to recognise it.
 - Only a track that derefs a ratom is affected: `dispose-unwatched!` skips a reaction that watches nothing.
-- Not tested with a real React Suspense boundary, only with `run-in-reaction` and a render that throws its Promise.
+- Tests with React, in `testreagent.cljs`: `suspense-first-render-keeps-derefed-track` (a real Suspense boundary, a component that throws the Promise a track made) and `error-boundary-shared-reaction-recovers` (a shared reaction that throws under an error boundary, on an update and in a first render: the component outside the boundary keeps updating, a remount works once the atom is fixed, and nothing is left watching the atom). The first fails if a first render disposes everything, the second if it disposes nothing.
+- Not tested: React 19's `use` (the tests throw the Promise, which React 18 and 19 both accept).
 
 ### A reaction being refreshed counts as current (#728)
 
