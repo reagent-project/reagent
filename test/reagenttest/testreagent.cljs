@@ -1549,6 +1549,120 @@
         (u/act (swap! prop inc))
         (is (= "Error" (.-innerText div)))))))
 
+(defn- wait-until
+  "Promise that resolves when (pred) is true, or after about 2 seconds."
+  ([pred] (wait-until pred 100))
+  ([pred tries]
+   (if (or (pred) (zero? tries))
+     (p/resolved nil)
+     (p/then (p/delay 20) #(wait-until pred (dec tries))))))
+
+(u/deftest ^:dom suspense-first-render-keeps-derefed-track
+  ;; The component suspends on its first render by throwing a Promise that a
+  ;; track made. React renders it again when the Promise resolves: the track
+  ;; must still be the same one, or the retry makes a new Promise and the
+  ;; component suspends forever.
+  (let [runs (rv/running)
+        calls (atom 0)
+        user-id (r/atom 1)
+        result (atom nil)
+        resolve-fn (atom nil)
+        load (fn []
+               (swap! calls inc)
+               (let [id @user-id]
+                 (js/Promise. (fn [resolve _]
+                                (reset! resolve-fn (fn []
+                                                     (reset! result (str "user " id))
+                                                     (resolve nil)))))))
+        user (fn []
+               (let [p @(r/track load)]
+                 (if-some [v @result]
+                   [:p v]
+                   (throw p))))]
+    (u/async
+      (p/do
+        ;; No fallback: with :npm-deps and advanced compilation Closure
+        ;; renames the prop inside React, and React doesn't see it.
+        (u/with-render [div [:> react/Suspense [user]]]
+          (is (= "" (.-innerText div)))
+          (is (= 1 @calls))
+          (@resolve-fn)
+          ;; React can wait some hundred ms before it shows the content
+          (wait-until #(not= "" (.-innerText div)))
+          (is (= "user 1" (.-innerText div)))
+          (is (= 1 @calls) "the retry got the same Promise"))
+        (is (= runs (rv/running)))))))
+
+(u/deftest ^:dom error-boundary-shared-reaction-recovers
+  ;; sub and other are shared reactions that live outside the tree, like
+  ;; re-frame subscriptions. When sub throws in a render inside an error
+  ;; boundary, the component outside the boundary keeps updating, and a
+  ;; remount of the boundary's content gets a working sub once db is fixed.
+  (let [runs (rv/running)
+        db (r/atom {:n 1 :other 1})
+        sub (reaction (let [n (:n @db)]
+                        (when (neg? n)
+                          (throw (js/Error. "bad n")))
+                        n))
+        other (reaction (:other @db))
+        attempt (r/atom 0)
+        boundary (r/create-class
+                  {:constructor (fn [this _props]
+                                  (let [o #js {}]
+                                    (set! (.-hasError o) false)
+                                    (set! (.-state this) o)))
+                   :get-derived-state-from-error (fn [_error]
+                                                   (let [o #js {}]
+                                                     (set! (.-hasError o) true)
+                                                     o))
+                   :component-did-catch (fn [_this _e _info])
+                   :render (fn [^js/React.Component this]
+                             (r/as-element (if (.-hasError (.-state this))
+                                             [:span "Error"]
+                                             (into [:<>] (r/children this)))))})
+        view (fn []
+               [:span "n=" @sub])
+        bystander (fn []
+                    [:span " other=" @other])
+        app (fn []
+              [:div
+               ^{:key @attempt} [boundary [view]]
+               [bystander]])
+        in-error (atom nil)]
+    (u/async
+      (p/do
+        (u/with-render [div [app]]
+          {:capture-errors true}
+          (is (= "n=1 other=1" (.-innerText div)))
+
+          ;; sub throws when a mounted component renders again
+          (u/act (swap! db assoc :n -1 :other 2))
+          (is (= "Error other=2" (.-innerText div)))
+          (reset! in-error (rv/running))
+          (u/act (swap! db assoc :other 3))
+          (is (= "Error other=3" (.-innerText div)))
+          (u/act (swap! db assoc :n 5)
+                 (swap! attempt inc))
+          (is (= "n=5 other=3" (.-innerText div)))
+          (u/act (swap! db assoc :n 6))
+          (is (= "n=6 other=3" (.-innerText div)))
+
+          ;; sub throws in a first render
+          (u/act (swap! db assoc :n -1))
+          (is (= "Error other=3" (.-innerText div)))
+          (u/act (swap! attempt inc))
+          (is (= "Error other=3" (.-innerText div)))
+          (is (= @in-error (rv/running))
+              "the failed first render left nothing watching db")
+          (u/act (swap! db assoc :other 4))
+          (is (= "Error other=4" (.-innerText div)))
+          (u/act (swap! db assoc :n 7)
+                 (swap! attempt inc))
+          (is (= "n=7 other=4" (.-innerText div)))
+          (u/act (swap! db assoc :n 8 :other 5))
+          (is (= "n=8 other=5" (.-innerText div))))
+        (is (= runs (rv/running)))))))
+
 (u/deftest ^:dom get-snapshot-before-update-test
   (let [ref (react/createRef)
         prop (r/atom 0)

@@ -11,6 +11,9 @@ ClojureScript interface to React. Library source in `src/reagent/`, tests in `te
 - `demo/`, `site/`, `prerender/` – the reagent-project.github.io site; `examples/` – sample apps
 - `doc/` – user docs (markdown), `CHANGELOG.md` – add user-facing changes under an
   "Unreleased" section at the top
+- `notes/` – working notes: `reactions.md` has design decisions and known gaps
+  for `ratom.cljs` (add findings that aren't worth an issue there),
+  `docs-review.md` the user docs review
 
 ## Tests
 
