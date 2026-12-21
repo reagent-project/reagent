@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.1.0-rc1
 
-**[compare](https://github.com/reagent-project/reagent/compare/v2.0.1...master)**
+**[compare](https://github.com/reagent-project/reagent/compare/v2.0.1...v2.1.0-rc1)**
 
 ### New features
 

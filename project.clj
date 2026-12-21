@@ -1,4 +1,4 @@
-(defproject reagent "2.1.0-SNAPSHOT"
+(defproject reagent "2.1.0-rc1"
   :url "http://github.com/reagent-project/reagent"
   :license {:name "MIT"}
   :description "A simple ClojureScript interface to React"
